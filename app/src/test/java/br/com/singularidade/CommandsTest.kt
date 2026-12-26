@@ -1,0 +1,38 @@
+package br.com.singularidade
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class CommandsTest {
+    private fun calc(s: String) = Calculator.evaluate(s)!!
+
+    @Test fun contas() {
+        assertEquals(30.0, calc("15 por cento de 200"), 1e-9)
+        assertEquals(30.0, calc("15% de 200"), 1e-9)
+        assertEquals(10.0, calc("2,5 vezes 4"), 1e-9)
+        assertEquals(1501.0, calc("1.500 mais 1"), 1e-9)
+        assertEquals(14.0, calc("2 + 3 x 4"), 1e-9)
+        assertEquals(12.0, calc("raiz quadrada de 144"), 1e-9)
+        assertEquals(25.0, calc("cinco ao quadrado"), 1e-9)
+        assertNull(Calculator.evaluate("10 dividido por 0"))
+        assertNull(Calculator.evaluate("ligar a luz"))
+    }
+
+    @Test fun comandos() {
+        assertEquals("WhatsApp", (Commands.parse("Jarvis, abrir o WhatsApp") as Command.OpenApp).name)
+        assertEquals(Command.Search("receita de bolo"), Commands.parse("pesquise por receita de bolo"))
+        assertEquals(Command.Calculate(8.0), Commands.parse("quanto é 10 menos 2"))
+        assertEquals(Command.Home("ligar a luz da sala"), Commands.parse("ligar a luz da sala"))
+        assertEquals(Command.Time, Commands.parse("Que horas são?"))
+    }
+
+    @Test fun apps() {
+        val apps = listOf("Câmera", "Google Maps", "YouTube", "YouTube Music")
+        fun match(s: String) = Commands.matchApp(s, apps) { it }
+        assertEquals("Câmera", match("camera"))
+        assertEquals("YouTube", match("you tube"))
+        assertEquals("Google Maps", match("maps"))
+        assertNull(match("portão"))
+    }
+}

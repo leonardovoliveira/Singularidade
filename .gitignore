@@ -1,0 +1,4 @@
+# Caminhos de exclusão do projeto
+/.gradle/
+/app/build/
+/build/

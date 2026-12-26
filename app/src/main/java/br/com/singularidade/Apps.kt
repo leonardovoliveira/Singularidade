@@ -1,0 +1,59 @@
+package br.com.singularidade
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings as AndroidSettings
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.drawable.toBitmap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+data class AppInfo(val label: String, val component: ComponentName, val icon: ImageBitmap)
+
+object Apps {
+    suspend fun load(context: Context): List<AppInfo> = withContext(Dispatchers.IO) {
+        val pm = context.packageManager
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        pm.queryIntentActivities(intent, 0)
+            .filter { it.activityInfo.packageName != context.packageName }
+            .map {
+                AppInfo(
+                    label = it.loadLabel(pm).toString(),
+                    component = ComponentName(it.activityInfo.packageName, it.activityInfo.name),
+                    icon = it.loadIcon(pm).toBitmap(144, 144).asImageBitmap()
+                )
+            }
+            .sortedBy { Commands.plain(it.label) }
+    }
+
+    fun open(context: Context, app: AppInfo) = start(
+        context,
+        Intent(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_LAUNCHER)
+            .setComponent(app.component)
+    )
+
+    fun details(context: Context, app: AppInfo) = start(
+        context,
+        Intent(
+            AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", app.component.packageName, null)
+        )
+    )
+
+    fun search(context: Context, query: String) = start(
+        context,
+        Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(query)))
+    )
+
+    fun start(context: Context, intent: Intent) {
+        runCatching {
+            context.startActivity(
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            )
+        }
+    }
+}
