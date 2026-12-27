@@ -12,21 +12,31 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 
 data class AppInfo(val label: String, val component: ComponentName, val icon: ImageBitmap)
 
 object Apps {
+    // ícones prontos: só recarrega o de um app que foi instalado ou atualizado
+    private val cache = ConcurrentHashMap<String, AppInfo>()
+
     suspend fun load(context: Context): List<AppInfo> = withContext(Dispatchers.IO) {
         val pm = context.packageManager
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val updated = HashMap<String, Long>()
         pm.queryIntentActivities(intent, 0)
             .filter { it.activityInfo.packageName != context.packageName }
-            .map {
-                AppInfo(
-                    label = it.loadLabel(pm).toString(),
-                    component = ComponentName(it.activityInfo.packageName, it.activityInfo.name),
-                    icon = it.loadIcon(pm).toBitmap(144, 144).asImageBitmap()
-                )
+            .mapNotNull {
+                runCatching {
+                    val name = it.activityInfo.packageName
+                    val time = updated.getOrPut(name) { pm.getPackageInfo(name, 0).lastUpdateTime }
+                    val component = ComponentName(name, it.activityInfo.name)
+                    val label = it.loadLabel(pm).toString()
+                    val key = "${component.flattenToString()}|$time|$label"
+                    cache.getOrPut(key) {
+                        AppInfo(label, component, it.loadIcon(pm).toBitmap(144, 144).asImageBitmap())
+                    }
+                }.getOrNull() // um app com defeito não derruba a lista
             }
             .sortedBy { Commands.plain(it.label) }
     }

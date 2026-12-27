@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +47,11 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     var apps by mutableStateOf<List<AppInfo>>(emptyList())
         private set
     var drawerOpen by mutableStateOf(false)
+    var weather by mutableStateOf<Weather?>(null)
+        private set
+    private var weatherTime = 0L
+    private var weatherJob: Job? = null
+    private var appsJob: Job? = null
     var choices by mutableStateOf<Choices?>(null)
     var permissionRequest by mutableStateOf<Array<String>?>(null)
     private var waitingPermission: String? = null
@@ -73,7 +79,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         onReady = { micReady = true },
         onError = ::recognitionFailed,
         onSilence = ::silence,
-        onThinking = { mode = Mode.THINKING },
+        onThinking = { if (mode == Mode.LISTENING) mode = Mode.THINKING },
         onSpeechEnd = ::speechEnded,
         onGreetingEnd = { if (mode == Mode.LISTENING) startRecognition() }
     )
@@ -92,6 +98,23 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         resumed = value
         updateWake()
         resumeSession()
+        if (value) refreshWeather()
+    }
+
+    /** No máximo a cada 10 minutos; o último valor vale por até uma hora. */
+    private fun refreshWeather(force: Boolean = false) {
+        val now = SystemClock.elapsedRealtime()
+        if (force) weatherJob?.cancel()
+        else if (weatherJob?.isActive == true || (weather != null && now - weatherTime < 600_000)) return
+        weatherJob = viewModelScope.launch {
+            val result = HomeAssistant.weather(settings)
+            if (result != null) {
+                weather = result
+                weatherTime = SystemClock.elapsedRealtime()
+            } else if (force || SystemClock.elapsedRealtime() - weatherTime > 3_600_000) {
+                weather = null
+            }
+        }
     }
 
     private val screenOff = object : BroadcastReceiver() {
@@ -150,6 +173,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         settingsOpen = false
         captions = settings.captions
         if (!settings.continuous) session = false
+        refreshWeather(force = true)
         updateWake()
         resumeSession()
     }
@@ -174,7 +198,8 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     fun nextVoice() = voice.nextVoice()
 
     fun refreshApps() {
-        viewModelScope.launch { apps = Apps.load(getApplication()) }
+        appsJob?.cancel()
+        appsJob = viewModelScope.launch { apps = Apps.load(getApplication()) }
     }
 
     fun listen() {
@@ -300,7 +325,8 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         // um número ditado: "ligar para 99999 1234"
-        if (target.all { it.isDigit() || it in " -+()" }) return dial(target, target)
+        // número ditado abre o discador para conferir, em vez de ligar sozinho
+        if (target.all { it.isDigit() || it in " -+()" }) return dial(target, target, confirm = true)
         if (context.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
             return answer("Preciso de acesso aos contatos para ligar.")
         }
@@ -322,9 +348,9 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun dial(name: String, number: String) {
-        afterSpeech = { Phone.call(getApplication(), number) }
-        answer("Ligando para $name.")
+    private fun dial(name: String, number: String, confirm: Boolean = false) {
+        afterSpeech = { Phone.call(getApplication(), number, confirm) }
+        answer(if (confirm) "Confira o número e toque em ligar." else "Ligando para $name.")
     }
 
     /** Continua o pedido depois da resposta à permissão. */
@@ -359,7 +385,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         getApplication<Application>().unregisterReceiver(screenOff)
-        wakeWord.stop()
+        wakeWord.release()
         voice.release()
     }
 }

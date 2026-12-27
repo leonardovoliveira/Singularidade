@@ -30,7 +30,10 @@ import androidx.compose.ui.unit.sp
 fun AppDrawer(apps: List<AppInfo>, onClose: () -> Unit) {
     val context = LocalContext.current
     var query by remember { mutableStateOf("") }
-    val visible = apps.filter { Commands.plain(it.label).contains(Commands.plain(query)) }
+    val visible = remember(apps, query) {
+        val wanted = Commands.plain(query)
+        apps.filter { Commands.plain(it.label).contains(wanted) }
+    }
     val close by rememberUpdatedState(onClose)
 
     // Arrastar para baixo (no topo, na busca ou com a lista já no começo) volta à tela inicial.

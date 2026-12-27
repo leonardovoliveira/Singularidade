@@ -9,7 +9,7 @@ e use Run com o celular conectado (depuração USB ativada).
 1. Crie um repositório **privado** e envie o conteúdo desta pasta, incluindo `.github`
    e `app/debug.keystore`.
 2. Abra a aba Actions, fluxo "Gerar APK".
-3. Baixe o artefato `singularidade-apk`, extraia e instale o `app-debug.apk`.
+3. Baixe o artefato `singularidade-apk`, extraia e instale o `app-release.apk`.
    O Android vai pedir para permitir a instalação dessa origem.
 
 ## Definir como launcher
@@ -50,6 +50,13 @@ Com a integração **Google Gemini**, permita o controle do Home Assistant nas o
 Frases que o Assist local não entende são repassadas a ele (e enviadas ao Google).
 
 A fala usa a voz do próprio celular. Legendas ficam desligadas; ative nas configurações.
+
+## Clima e segurança
+- O widget usa a primeira entidade `weather.*` do seu Home Assistant.
+- `http://` só é aceito em endereços de rede local ou Tailscale. Fora disso, use `https://`.
+  Em Wi-Fi de terceiros, um IP local pode pertencer a outro aparelho: prefira Tailscale ou https.
+- Número ditado abre o discador; a ligação direta vale para contatos.
+- Mantenha o repositório privado: a chave de assinatura fica nele.
 
 ## Limites desta versão
 - "Sexta-feira" só é ouvida com a launcher aberta na tela (gasta bateria; dá para desligar).

@@ -49,18 +49,16 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        if (savedInstanceState == null) {
-            if (intent.action == Intent.ACTION_ASSIST) talk()
-            else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                microphone.launch(Manifest.permission.RECORD_AUDIO)
-            }
+        if (savedInstanceState == null &&
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+        ) {
+            microphone.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         vm.drawerOpen = false
-        if (intent.action == Intent.ACTION_ASSIST) talk()
     }
 
     override fun onResume() {

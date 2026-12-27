@@ -33,6 +33,12 @@ class WakeWord(context: Context, private val onReady: () -> Unit, private val on
         }.onFailure { stop() }
     }
 
+    fun release() {
+        stop()
+        model?.close()
+        model = null
+    }
+
     /** Libera o microfone. */
     fun stop() {
         val current = service

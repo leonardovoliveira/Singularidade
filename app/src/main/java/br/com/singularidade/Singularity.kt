@@ -117,7 +117,7 @@ float4 main(float2 fragCoord) {
 """
 
 @Composable
-fun Singularity(mode: Mode, level: Float, modifier: Modifier = Modifier) {
+fun Singularity(mode: Mode, level: Float, paused: Boolean, modifier: Modifier = Modifier) {
     val energy by animateFloatAsState(
         targetValue = when (mode) {
             Mode.IDLE -> 0.12f
@@ -132,12 +132,15 @@ fun Singularity(mode: Mode, level: Float, modifier: Modifier = Modifier) {
     var time by remember { mutableFloatStateOf(0f) }
 
     // Integra a fase para mudar de velocidade sem saltos; parado, desenha a 30 fps.
-    LaunchedEffect(Unit) {
+    // Escondida atrás da gaveta, não gasta GPU.
+    LaunchedEffect(paused) {
+        if (paused) return@LaunchedEffect
         var last = withFrameNanos { it }
         while (true) {
             withFrameNanos { now ->
                 if (!idle || now - last >= 30_000_000L) {
-                    time += (now - last) / 1_000_000_000f * speed
+                    // limitado: números grandes perdem precisão na GPU e a esfera "quebra"
+                    time = (time + (now - last) / 1_000_000_000f * speed) % 2_000f
                     last = now
                 }
             }

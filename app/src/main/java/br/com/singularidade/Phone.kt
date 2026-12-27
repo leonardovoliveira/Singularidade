@@ -17,7 +17,7 @@ object Phone {
     /** Um número por contato: o padrão; senão o celular; senão o primeiro. */
     suspend fun contacts(context: Context): List<Contact> = withContext(Dispatchers.IO) {
         val entries = mutableListOf<Entry>()
-        context.contentResolver.query(
+        runCatching { context.contentResolver.query(
             PhoneData.CONTENT_URI,
             arrayOf(
                 PhoneData.CONTACT_ID, PhoneData.DISPLAY_NAME, PhoneData.NUMBER,
@@ -35,7 +35,7 @@ object Phone {
                 }
                 entries += Entry(it.getLong(0), name, number, priority)
             }
-        }
+        } }
         entries.groupBy { it.id }
             .map { (_, numbers) -> numbers.maxBy { it.priority } }
             // contato repetido em duas contas, com o mesmo número
@@ -43,9 +43,13 @@ object Phone {
             .map { Contact(it.name, it.number) }
     }
 
-    /** Sem permissão, ou em números curtos (emergência), só abre o discador. */
-    fun call(context: Context, number: String) {
-        val direct = number.count(Char::isDigit) > 3 &&
+    /**
+     * Só abre o discador quando não há permissão, em números curtos (emergência),
+     * em códigos com * ou # e quando [confirm] é pedido.
+     */
+    fun call(context: Context, number: String, confirm: Boolean = false) {
+        val direct = !confirm && number.none { it == '*' || it == '#' } &&
+            number.count(Char::isDigit) > 3 &&
             context.checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
         Apps.start(
             context,

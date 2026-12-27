@@ -14,8 +14,8 @@ android {
         applicationId = "br.com.singularidade"
         minSdk = 33
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.6"
+        versionCode = 7
+        versionName = "0.7"
     }
     // Chave fixa: permite instalar atualizações por cima. Mantenha o repositório privado.
     signingConfigs {
@@ -26,6 +26,16 @@ android {
             keyPassword = "android"
         }
     }
+    // versão final: sem depuração (mais rápida e sem acesso aos dados por USB),
+    // com a mesma chave para instalar por cima das anteriores
+    buildTypes {
+        getByName("release") {
+            isDebuggable = false
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+    lint { checkReleaseBuilds = false }
     buildFeatures { compose = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

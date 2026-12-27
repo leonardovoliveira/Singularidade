@@ -52,10 +52,14 @@ class Settings(context: Context) {
             String(cipher.doFinal(data, 12, data.size - 12))
         }.getOrDefault("")
         set(v) {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, key())
-            val data = cipher.iv + cipher.doFinal(v.filterNot { it.isWhitespace() }.toByteArray())
-            prefs.edit().putString("token", Base64.encodeToString(data, Base64.NO_WRAP)).apply()
+            // só caracteres visíveis: um token colado com lixo quebraria o cabeçalho
+            val clean = v.filter { it in '!'..'~' }
+            runCatching {
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.ENCRYPT_MODE, key())
+                val data = cipher.iv + cipher.doFinal(clean.toByteArray())
+                prefs.edit().putString("token", Base64.encodeToString(data, Base64.NO_WRAP)).apply()
+            }
         }
 
     /** Apelidos de apps que a pessoa ensinou. */
@@ -128,7 +132,7 @@ object HomeAssistant {
         if (token.isEmpty()) return@withContext "Falta o token."
         listOf(settings.url, settings.url2).filter { it.isNotEmpty() }.joinToString("\n") { base ->
             var connection: HttpURLConnection? = null
-            val result = try {
+            val result = if (!Security.allowed(base)) reason(InsecureAddress()) else try {
                 connection = URL("$base/api/").openConnection() as HttpURLConnection
                 connection.connectTimeout = 5_000
                 connection.readTimeout = 10_000
@@ -155,8 +159,9 @@ object HomeAssistant {
         is UnknownHostException -> "Endereço não encontrado."
         is ConnectException -> "Conexão recusada: confira o IP e a porta."
         is MalformedURLException -> "URL inválida."
+        is InsecureAddress -> "Endereço http público ou inválido bloqueado: use https."
         is SSLException -> "Falha no certificado https."
-        else -> "${e.javaClass.simpleName}: ${e.message}"
+        else -> "Erro ${e.javaClass.simpleName}." // sem a mensagem, que poderia expor o token
     }
 
     /** Endereço que respondeu por último. */
@@ -170,6 +175,10 @@ object HomeAssistant {
             .distinct()
         var failure: Exception = MalformedURLException()
         for (base in bases) {
+            if (!Security.allowed(base)) {
+                failure = InsecureAddress()
+                continue
+            }
             try {
                 val connection = URL(base + path).openConnection() as HttpURLConnection
                 connection.connectTimeout = 4_000
@@ -185,6 +194,28 @@ object HomeAssistant {
     }
 
     private class HttpError(val code: Int) : Exception()
+    private class InsecureAddress : IOException()
+
+    /** Clima da primeira entidade weather.* do Home Assistant. */
+    suspend fun weather(settings: Settings): Weather? = withContext(Dispatchers.IO) {
+        if (settings.url.isEmpty() || settings.token.isEmpty()) return@withContext null
+        runCatching {
+            val states = JSONArray(request(settings, "/api/states", null))
+            (0 until states.length()).asSequence()
+                .map { states.getJSONObject(it) }
+                .filter { it.getString("entity_id").startsWith("weather.") }
+                .mapNotNull {
+                    val attributes = it.getJSONObject("attributes")
+                    val temperature = attributes.optDouble("temperature")
+                    if (temperature.isNaN()) null
+                    else Weather(
+                        it.getString("state"), temperature,
+                        attributes.optInt("humidity", -1).takeIf { h -> h >= 0 }
+                    )
+                }
+                .firstOrNull()
+        }.getOrNull()
+    }
 
     private fun pick(agents: List<String>) =
         agents.firstOrNull { "google" in it || "gemini" in it } ?: agents.firstOrNull()

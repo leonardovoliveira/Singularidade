@@ -72,6 +72,18 @@ class CommandsTest {
         assertEquals(emptyList<String>(), Commands.similarContacts("Roberto", contacts, { it }))
     }
 
+    @Test fun enderecosSeguros() {
+        listOf(
+            "http://192.168.1.10:8123", "http://100.87.66.11:8123", "http://homeassistant.local:8123",
+            "http://homeassistant:8123", "https://casa.exemplo.com", "http://[fd00::1]:8123"
+        ).forEach { assertEquals(it, true, Security.allowed(it)) }
+        listOf(
+            "http://casa.exemplo.com", "http://8.8.8.8", "http://192.168.1.10.exemplo.com",
+            "http://user@192.168.1.10", "http://134744072", "ftp://192.168.1.10", "lixo"
+        ).forEach { assertEquals(it, false, Security.allowed(it)) }
+        assertEquals("Chuva", Weather("rainy", 28.0, null).label)
+    }
+
     @Test fun apps() {
         val apps = listOf("Câmera", "Google Maps", "YouTube", "YouTube Music")
         fun match(s: String) = Commands.matchApp(s, apps) { it }

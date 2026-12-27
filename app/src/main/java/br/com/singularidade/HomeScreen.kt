@@ -7,6 +7,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -16,26 +17,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
-import java.time.LocalTime
-import java.time.format.DateTimeFormatter
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(vm: AssistantViewModel, onOrbTap: () -> Unit) {
     var showSettings by remember { mutableStateOf(false) }
-    var time by remember { mutableStateOf(LocalTime.now()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            time = LocalTime.now()
-            delay(1_000)
-        }
-    }
     val threshold = with(LocalDensity.current) { 80.dp.toPx() }
 
     BoxWithConstraints(
@@ -54,17 +46,15 @@ fun HomeScreen(vm: AssistantViewModel, onOrbTap: () -> Unit) {
         // Funciona na tela externa e na interna (quase quadrada) do Fold.
         val orb = minOf(maxWidth * 0.9f, maxHeight * 0.55f, 460.dp)
 
-        Text(
-            time.format(DateTimeFormatter.ofPattern("HH:mm")),
-            color = Color.White,
-            fontSize = 48.sp,
-            fontWeight = FontWeight.Thin,
-            modifier = Modifier.align(Alignment.TopCenter).padding(top = 24.dp)
+        ClockWidget(
+            vm.weather,
+            Modifier.align(Alignment.TopCenter).padding(start = 20.dp, end = 20.dp, top = 12.dp)
         )
 
         Singularity(
             vm.mode,
             vm.level,
+            vm.drawerOpen,
             Modifier
                 .align(Alignment.Center)
                 .size(orb)
@@ -146,7 +136,7 @@ private fun SettingsDialog(vm: AssistantViewModel, onClose: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("Configurações (0.6)") },
+        title = { Text("Configurações (0.7)") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(url, { url = it }, label = { Text("URL (http://192.168.x.x:8123)") }, singleLine = true)
@@ -156,7 +146,9 @@ private fun SettingsDialog(vm: AssistantViewModel, onClose: () -> Unit) {
                     token, { token = it },
                     label = { Text("Token de longa duração") },
                     singleLine = true,
-                    visualTransformation = PasswordVisualTransformation()
+                    visualTransformation = PasswordVisualTransformation(),
+                    // o teclado não sugere nem memoriza o token
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false)
                 )
                 TextButton(onClick = {
                     settings.url = url
