@@ -44,6 +44,21 @@ class CommandsTest {
         assertNull(Commands.exactApp("quarto", apps) { it })
     }
 
+    @Test fun ligacoesMusicaEEnganos() {
+        assertEquals(Command.Call("Fernando"), Commands.parse("liga para Fernando"))
+        assertEquals(Command.Call("minha mãe"), Commands.parse("pode ligar pra minha mãe?"))
+        assertEquals(Command.Home("liga a luz"), Commands.parse("liga a luz"))
+        assertEquals(Command.Play(""), Commands.parse("Toca uma música no celular"))
+        val apps = listOf("Claude", "Chrome", "Config.", "Calculadora")
+        assertEquals("Claude", Commands.matchApp("cloud code", apps) { it })
+        assertEquals("Config.", Commands.matchApp("configurações", apps) { it })
+        assertEquals("Claude", Commands.similar("claudio", apps, { it }).first())
+        val contacts = listOf("Fernando Silva", "Fernando Souza", "Mãe", "Fernanda")
+        assertEquals(2, Commands.matchContacts("Fernando", contacts) { it }.size)
+        assertEquals(listOf("Mãe"), Commands.matchContacts("minha mãe", contacts) { it })
+        assertEquals(0, Commands.matchContacts("Fernand", contacts) { it }.size)
+    }
+
     @Test fun apps() {
         val apps = listOf("Câmera", "Google Maps", "YouTube", "YouTube Music")
         fun match(s: String) = Commands.matchApp(s, apps) { it }

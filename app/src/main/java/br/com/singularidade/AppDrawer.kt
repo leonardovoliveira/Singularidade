@@ -18,6 +18,8 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -31,12 +33,28 @@ fun AppDrawer(apps: List<AppInfo>, onClose: () -> Unit) {
     val visible = apps.filter { Commands.plain(it.label).contains(Commands.plain(query)) }
     val close by rememberUpdatedState(onClose)
 
-    // Puxar para baixo com a lista já no topo fecha a gaveta.
-    val pullToClose = remember {
+    // Arrastar para baixo (no topo, na busca ou com a lista já no começo) volta à tela inicial.
+    val distance = with(LocalDensity.current) { 72.dp.toPx() }
+    val pullToClose = remember(distance) {
         object : NestedScrollConnection {
+            private var pulled = 0f
+
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && available.y > 30f) close()
+                // soma o que sobra ao longo do gesto, mesmo arrastando devagar
+                if (source == NestedScrollSource.UserInput) {
+                    if (consumed.y != 0f || available.y < 0f) pulled = 0f
+                    else pulled += available.y
+                    if (pulled > distance) {
+                        pulled = 0f
+                        close()
+                    }
+                }
                 return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                pulled = 0f
+                return Velocity.Zero
             }
         }
     }
@@ -48,15 +66,16 @@ fun AppDrawer(apps: List<AppInfo>, onClose: () -> Unit) {
             .safeDrawingPadding()
             .nestedScroll(pullToClose)
     ) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(32.dp)
-                .pointerInput(Unit) {
-                    detectVerticalDragGestures { _, amount -> if (amount > 8f) close() }
-                },
-            contentAlignment = Alignment.Center
+        Column(
+            Modifier.pointerInput(distance) {
+                var total = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { total = 0f },
+                    onDragEnd = { if (total > distance) close() }
+                ) { _, amount -> total += amount }
+            }
         ) {
+        Box(Modifier.fillMaxWidth().height(40.dp), contentAlignment = Alignment.Center) {
             Box(Modifier.size(width = 40.dp, height = 4.dp).background(Color.DarkGray))
         }
         OutlinedTextField(
@@ -65,6 +84,7 @@ fun AppDrawer(apps: List<AppInfo>, onClose: () -> Unit) {
             singleLine = true,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)
         )
+        }
         LazyVerticalGrid(
             columns = GridCells.Adaptive(84.dp),
             contentPadding = PaddingValues(12.dp),

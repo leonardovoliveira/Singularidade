@@ -19,6 +19,9 @@ import java.util.Locale
 
 enum class Mode { IDLE, LISTENING, THINKING, SPEAKING }
 
+class Choice(val label: String, val select: () -> Unit)
+class Choices(val title: String, val items: List<Choice>)
+
 class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     private var currentMode by mutableStateOf(Mode.IDLE)
     var mode: Mode
@@ -38,6 +41,10 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     var apps by mutableStateOf<List<AppInfo>>(emptyList())
         private set
     var drawerOpen by mutableStateOf(false)
+    var choices by mutableStateOf<Choices?>(null)
+    var permissionRequest by mutableStateOf<Array<String>?>(null)
+    private var waitingPermission: String? = null
+    private var afterSpeech: (() -> Unit)? = null
 
     val settings = Settings(app)
     private var request: Job? = null
@@ -52,7 +59,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         onReady = { micReady = true },
         onError = ::answer,
         onThinking = { mode = Mode.THINKING },
-        onSpeechEnd = { if (mode == Mode.SPEAKING) mode = Mode.IDLE },
+        onSpeechEnd = ::speechEnded,
         onGreetingEnd = { if (mode == Mode.LISTENING) startRecognition() }
     )
 
@@ -87,8 +94,18 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         voice.greet()
     }
 
+    private fun speechEnded() {
+        if (mode != Mode.SPEAKING) return
+        mode = Mode.IDLE
+        val action = afterSpeech
+        afterSpeech = null
+        action?.invoke()
+    }
+
     private fun prepare() {
         request?.cancel()
+        afterSpeech = null // tocar de novo cancela uma ligação anunciada
+        choices = null
         heard = ""
         reply = ""
         mode = Mode.LISTENING
@@ -102,6 +119,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     fun pause() {
         // ao abrir um app, deixa a frase terminar
         if (mode == Mode.SPEAKING) return
+        choices = null
         voice.stop()
         if (mode != Mode.THINKING) mode = Mode.IDLE
     }
@@ -110,7 +128,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         // entre as hipóteses do reconhecimento, prefere a que é um comando conhecido
         val text = alternatives.firstOrNull {
             when (val c = Commands.parse(it)) {
-                is Command.OpenApp -> Commands.matchApp(c.name, apps) { app -> app.label } != null
+                is Command.OpenApp -> findApp(c.name) != null
                 is Command.Home -> Commands.exactApp(c.text, apps) { app -> app.label } != null
                 else -> true
             }
@@ -120,11 +138,22 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         val context = getApplication<Application>()
         when (val command = Commands.parse(text)) {
             is Command.OpenApp -> {
-                val app = Commands.matchApp(command.name, apps) { it.label }
-                // sem app com esse nome, pode ser um dispositivo: "abrir a cortina"
-                if (app != null) open(app)
-                else askHome(command.original, "Não encontrei um app chamado ${command.name}.")
+                val app = findApp(command.name)
+                when {
+                    app != null -> open(app)
+                    command.saidApp -> suggest(command.name)
+                    // pode ser um dispositivo: "abrir a cortina"
+                    else -> request = viewModelScope.launch {
+                        val result = HomeAssistant.ask(settings, command.original)
+                        // a IA responde mesmo sem achar nada; só vale se for ação na casa
+                        if (result.acted) answer(result.text) else suggest(command.name)
+                    }
+                }
             }
+            is Command.Call -> call(command.target, text)
+            is Command.Play ->
+                if (Apps.play(context, command.query)) answer("Colocando pra tocar.")
+                else answer("Não achei um app de música que aceite esse pedido.")
             is Command.Calculate -> {
                 val format = DecimalFormat("#,##0.######", DecimalFormatSymbols(Locale("pt", "BR")))
                 answer("Dá ${format.format(command.result)}.")
@@ -141,16 +170,79 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun findApp(name: String): AppInfo? {
+        val learned = settings.appFor(Commands.key(name))
+        return apps.firstOrNull { it.component.flattenToString() == learned }
+            ?: Commands.matchApp(name, apps) { it.label }
+    }
+
+    private fun suggest(name: String) {
+        val options = Commands.similar(name, apps, { it.label }).map { app ->
+            Choice(app.label) {
+                settings.learn(Commands.key(name), app.component.flattenToString())
+                open(app)
+            }
+        }
+        choices = Choices("Qual app é \"$name\"?", options)
+        answer("Não achei esse app. Toque no certo que eu aprendo.")
+    }
+
+    private fun call(target: String, spoken: String) {
+        val context = getApplication<Application>()
+        val needed = arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE)
+            .filter { context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (needed.isNotEmpty() && waitingPermission == null) {
+            waitingPermission = spoken
+            mode = Mode.IDLE
+            permissionRequest = needed.toTypedArray()
+            return
+        }
+        // um número ditado: "ligar para 99999 1234"
+        if (target.all { it.isDigit() || it in " -+()" }) return dial(target, target)
+        if (context.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+            return answer("Preciso de acesso aos contatos para ligar.")
+        }
+        request = viewModelScope.launch {
+            val found = Commands.matchContacts(target, Phone.contacts(context)) { it.name }
+            when (found.size) {
+                0 -> answer("Não encontrei $target nos contatos.")
+                1 -> dial(found[0].name, found[0].number)
+                else -> {
+                    choices = Choices("Ligar para quem?", found.take(8).map {
+                        Choice("${it.name}\n${it.number}") { dial(it.name, it.number) }
+                    })
+                    answer("Encontrei mais de um número. Toque no que você quer.")
+                }
+            }
+        }
+    }
+
+    private fun dial(name: String, number: String) {
+        afterSpeech = { Phone.call(getApplication(), number) }
+        answer("Ligando para $name.")
+    }
+
+    /** Continua o pedido depois da resposta à permissão. */
+    fun permissionResult() {
+        permissionRequest = null
+        val spoken = waitingPermission ?: return
+        val command = Commands.parse(spoken)
+        if (command is Command.Call) call(command.target, spoken)
+        waitingPermission = null
+    }
+
+    fun choose(choice: Choice) {
+        choices = null
+        choice.select()
+    }
+
     private fun open(app: AppInfo) {
         answer(listOf("Abrindo ${app.label}.", "Claro, abrindo ${app.label}.", "É pra já.").random())
         Apps.open(getApplication(), app)
     }
 
-    private fun askHome(text: String, otherwise: String? = null) {
-        request = viewModelScope.launch {
-            val result = HomeAssistant.ask(settings, text)
-            answer(if (result.understood || otherwise == null) result.text else otherwise)
-        }
+    private fun askHome(text: String) {
+        request = viewModelScope.launch { answer(HomeAssistant.ask(settings, text).text) }
     }
 
     private fun answer(text: String) {

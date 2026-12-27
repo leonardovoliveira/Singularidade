@@ -3,7 +3,10 @@ package br.com.singularidade
 import java.text.Normalizer
 
 sealed interface Command {
-    data class OpenApp(val name: String, val original: String) : Command
+    data class OpenApp(val name: String, val original: String, val saidApp: Boolean = false) : Command
+    data class Call(val target: String) : Command
+    /** Música no próprio celular; [query] vazio toca qualquer coisa. */
+    data class Play(val query: String) : Command
     data class Calculate(val result: Double) : Command
     data class Search(val query: String) : Command
     data object Time : Command
@@ -21,9 +24,16 @@ object Commands {
             "(?:(?:o|a|meu|minha) )?(?:(?:aplicativo|app) (?:(?:do|da) )?)?(.+?)[.!?]*$",
         RegexOption.IGNORE_CASE
     )
+    private val call = Regex(
+        "^(?:(?:lig(?:a|ar|ue)|telefon(?:a|ar|e))|(?:faz|faça|fazer|faca) uma (?:ligação|chamada)) (?:para|pra|pro)\\s+(.+?)[.!?]*$",
+        RegexOption.IGNORE_CASE
+    )
+    private val play = Regex("^(?:toc(?:a|ar)|toque|reproduz(?:ir|a)?)\\s+(.+?)\\s+no (?:celular|telefone)[.!?]*$", RegexOption.IGNORE_CASE)
+    // palavras em inglês que o reconhecimento em português costuma trocar
+    private val heardAs = mapOf("cloud" to "claude", "clode" to "claude", "cloudy" to "claude")
     private val aliases = mapOf(
         "zap" to "whatsapp", "zapzap" to "whatsapp", "uatizape" to "whatsapp",
-        "insta" to "instagram", "face" to "facebook"
+        "insta" to "instagram", "face" to "facebook", "configuracoes" to "config"
     )
     private val search = Regex("^(?:pesquis(?:ar|a|e)|busc(?:ar|a)|busque|procur(?:ar|a|e)|googl(?:ar|e))\\s+(?:por |sobre )?(.+)$", RegexOption.IGNORE_CASE)
     private val calc = Regex("^(?:quanto (?:é|dá|e)|calcul(?:ar|a|e))\\s+(.+)$", RegexOption.IGNORE_CASE)
@@ -32,7 +42,16 @@ object Commands {
         var text = input.trim().replace(wake, "").replace(please, "")
         while (polite.containsMatchIn(text)) text = text.replace(polite, "")
         text = text.trim()
-        open.find(text)?.let { return Command.OpenApp(it.groupValues[1].trim(), text) }
+        call.find(text)?.let { return Command.Call(it.groupValues[1].trim()) }
+        play.find(text)?.let {
+            val query = it.groupValues[1].trim()
+                .replace(Regex("^(?:uma |alguma |a )?(?:música|musica)(?: (?:do|da|de))?\\s*", RegexOption.IGNORE_CASE), "")
+            return Command.Play(query)
+        }
+        open.find(text)?.let {
+            val saidApp = Regex("\\b(?:aplicativo|app)\\b", RegexOption.IGNORE_CASE).containsMatchIn(text)
+            return Command.OpenApp(it.groupValues[1].trim(), text, saidApp)
+        }
         search.find(text)?.let { return Command.Search(it.groupValues[1].trim()) }
         val expression = calc.find(text)?.groupValues?.get(1) ?: text
         if (expression.any { it.isWhitespace() || !it.isDigit() }) {
@@ -47,12 +66,54 @@ object Commands {
         Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD)
             .replace(Regex("\\p{Mn}+"), "").trim()
 
+    /** Forma comparável de um nome: sem acentos, espaços nem pontuação. */
+    fun key(s: String): String = plain(s).replace(Regex("[^\\p{L}\\p{N}]"), "")
+
+    private fun spokenKey(spoken: String): String {
+        val fixed = plain(spoken).split(" ").joinToString(" ") { heardAs[it] ?: it }
+        val said = key(fixed)
+        return aliases[said] ?: said
+    }
+
     /** Nome dito sozinho, sem "abrir": só aceita correspondência exata. */
     fun <T> exactApp(spoken: String, apps: List<T>, label: (T) -> String): T? {
-        fun key(s: String) = plain(s).replace(Regex("[ .!?-]"), "")
-        val said = key(spoken)
-        val q = aliases[said] ?: said
+        val q = spokenKey(spoken)
         return apps.firstOrNull { key(label(it)) == q }
+    }
+
+    /** Correspondência estrita, para "abrir portão" não abrir um app por engano. */
+    fun <T> matchApp(spoken: String, apps: List<T>, label: (T) -> String): T? {
+        val q = spokenKey(spoken)
+        if (q.isEmpty()) return null
+        fun name(a: T) = key(label(a))
+        return apps.firstOrNull { name(it) == q }
+            ?: apps.filter { q.length >= 3 && name(it).startsWith(q) }.minByOrNull { name(it).length }
+            ?: apps.firstOrNull { plain(label(it)).split(" ").contains(plain(spoken)) }
+            // "claude code" abre o app "Claude"
+            ?: apps.filter { name(it).length >= 5 && q.startsWith(name(it)) }.maxByOrNull { name(it).length }
+            // pequenos erros de reconhecimento: "spotfy"
+            ?: apps.map { it to distance(q, name(it)) }
+                .filter { (_, d) -> q.length >= 5 && d <= if (q.length >= 8) 2 else 1 }
+                .minByOrNull { it.second }?.first
+    }
+
+    /** Os nomes mais parecidos, para a pessoa escolher. */
+    fun <T> similar(spoken: String, apps: List<T>, label: (T) -> String, limit: Int = 4): List<T> {
+        val q = spokenKey(spoken)
+        return apps.sortedBy {
+            val name = key(label(it))
+            distance(q, name).toDouble() / maxOf(q.length, name.length, 1)
+        }.take(limit)
+    }
+
+    /** Contatos cujo nome é o dito, ou contém todas as palavras ditas. Sem aproximações. */
+    fun <T> matchContacts(spoken: String, contacts: List<T>, name: (T) -> String): List<T> {
+        val said = plain(spoken).replace(Regex("^(?:(?:o|a|meu|minha) )+"), "").trim()
+        if (said.isEmpty()) return emptyList()
+        val exact = contacts.filter { plain(name(it)) == said }
+        if (exact.isNotEmpty()) return exact
+        val words = said.split(" ")
+        return contacts.filter { c -> plain(name(c)).split(" ").let { parts -> words.all { it in parts } } }
     }
 
     private fun distance(a: String, b: String): Int {
@@ -67,20 +128,5 @@ object Commands {
             row = next
         }
         return row[b.length]
-    }
-
-    /** Correspondência estrita, para "abrir portão" não abrir um app por engano. */
-    fun <T> matchApp(spoken: String, apps: List<T>, label: (T) -> String): T? {
-        val said = plain(spoken).replace(" ", "").replace("-", "")
-        val q = aliases[said] ?: said
-        if (q.isEmpty()) return null
-        fun key(a: T) = plain(label(a)).replace(" ", "").replace("-", "")
-        return apps.firstOrNull { key(it) == q }
-            ?: apps.filter { q.length >= 3 && key(it).startsWith(q) }.minByOrNull { key(it).length }
-            ?: apps.firstOrNull { plain(label(it)).split(" ").contains(plain(spoken)) }
-            // pequenos erros de reconhecimento: "spotfy"
-            ?: apps.map { it to distance(q, key(it)) }
-                .filter { (_, d) -> q.length >= 5 && d <= if (q.length >= 8) 2 else 1 }
-                .minByOrNull { it.second }?.first
     }
 }

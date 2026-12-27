@@ -39,6 +39,11 @@ class Settings(context: Context) {
             prefs.edit().putString("token", Base64.encodeToString(data, Base64.NO_WRAP)).apply()
         }
 
+    /** Apelidos de apps que a pessoa ensinou. */
+    fun appFor(said: String): String? = prefs.getString("apelido:$said", null)
+
+    fun learn(said: String, component: String) = prefs.edit().putString("apelido:$said", component).apply()
+
     var voice: String
         get() = prefs.getString("voice", "") ?: ""
         set(v) = prefs.edit().putString("voice", v).apply()
@@ -73,7 +78,8 @@ class Settings(context: Context) {
     }
 }
 
-data class Answer(val text: String, val understood: Boolean)
+/** [acted]: o Home Assistant de fato executou uma ação ou respondeu um estado. */
+data class Answer(val text: String, val understood: Boolean, val acted: Boolean = false)
 
 object HomeAssistant {
     /**
@@ -141,7 +147,8 @@ object HomeAssistant {
         val response = JSONObject(request(settings, "/api/conversation/process", body)).getJSONObject("response")
         return Answer(
             response.getJSONObject("speech").getJSONObject("plain").getString("speech"),
-            response.optString("response_type") != "error"
+            response.optString("response_type") != "error",
+            (response.optJSONObject("data")?.optJSONArray("success")?.length() ?: 0) > 0
         )
     }
 

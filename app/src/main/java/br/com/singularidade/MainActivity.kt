@@ -15,6 +15,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material3.darkColorScheme
 
 class MainActivity : ComponentActivity() {
@@ -25,6 +26,9 @@ class MainActivity : ComponentActivity() {
             if (granted) vm.updateWake()
         }
 
+    private val phone =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { vm.permissionResult() }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val bars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -34,6 +38,7 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 // Uma launcher nunca deve fechar com o gesto de voltar.
                 BackHandler { vm.drawerOpen = false }
+                LaunchedEffect(vm.permissionRequest) { vm.permissionRequest?.let { phone.launch(it) } }
                 HomeScreen(vm, onOrbTap = ::talk)
                 AnimatedVisibility(
                     visible = vm.drawerOpen,

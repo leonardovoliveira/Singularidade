@@ -101,6 +101,23 @@ fun HomeScreen(vm: AssistantViewModel, onOrbTap: () -> Unit) {
         }
     }
 
+    vm.choices?.let { choices ->
+        AlertDialog(
+            onDismissRequest = { vm.choices = null },
+            title = { Text(choices.title) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    choices.items.forEach { item ->
+                        TextButton(onClick = { vm.choose(item) }, modifier = Modifier.fillMaxWidth()) {
+                            Text(item.label, textAlign = TextAlign.Center)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { vm.choices = null }) { Text("Cancelar") } }
+        )
+    }
+
     if (showSettings) SettingsDialog(vm) {
         showSettings = false
         vm.updateWake()
@@ -118,7 +135,7 @@ private fun SettingsDialog(vm: AssistantViewModel, onClose: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("Configurações (0.3)") },
+        title = { Text("Configurações (0.4)") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(url, { url = it }, label = { Text("URL (http://192.168.x.x:8123)") }, singleLine = true)

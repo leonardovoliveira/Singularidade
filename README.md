@@ -25,6 +25,9 @@ Configurações > Aplicativos > Escolher aplicativos padrão > Aplicativo de in�
 Exemplos: "abrir câmera", "quanto é 15 por cento de 200",
 "pesquise receita de bolo", "que horas são", "ligar a luz da sala".
 
+Também: "liga para Fernando" (telefone, usa seus contatos) e "toca música no celular".
+Se um app não for encontrado, escolha na lista: o apelido fica salvo.
+
 ## Home Assistant e Tuya
 1. No Home Assistant, adicione a integração oficial **Tuya** e entre com sua conta
    do app Tuya/Smart Life.

@@ -169,6 +169,7 @@ class Voice(
         media.setDataSource(file.path)
         media.prepare()
         media.setOnCompletionListener { finished(id) }
+        media.setOnErrorListener { _, _, _ -> finished(id); true }
         media.start()
     }
 
