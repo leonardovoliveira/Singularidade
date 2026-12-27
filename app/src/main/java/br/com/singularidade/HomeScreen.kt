@@ -95,17 +95,22 @@ fun HomeScreen(vm: AssistantViewModel, onOrbTap: () -> Unit) {
         }
     }
 
-    if (showSettings) SettingsDialog(vm.settings) { showSettings = false }
+    if (showSettings) SettingsDialog(vm) {
+        showSettings = false
+        vm.updateWake()
+    }
 }
 
 @Composable
-private fun SettingsDialog(settings: Settings, onClose: () -> Unit) {
+private fun SettingsDialog(vm: AssistantViewModel, onClose: () -> Unit) {
+    val settings = vm.settings
+    var wake by remember { mutableStateOf(settings.wakeEnabled) }
     var url by remember { mutableStateOf(settings.url) }
     var token by remember { mutableStateOf(settings.token) }
 
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("Home Assistant") },
+        title = { Text("Configurações") },
         text = {
             Column {
                 OutlinedTextField(url, { url = it }, label = { Text("URL (http://192.168.x.x:8123)") }, singleLine = true)
@@ -116,12 +121,18 @@ private fun SettingsDialog(settings: Settings, onClose: () -> Unit) {
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation()
                 )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Ouvir \"Sexta-feira\"", Modifier.weight(1f))
+                    Switch(wake, { wake = it })
+                }
+                TextButton(onClick = vm::nextVoice) { Text("Trocar e testar a voz") }
             }
         },
         confirmButton = {
             TextButton(onClick = {
                 settings.url = url
                 settings.token = token
+                settings.wakeEnabled = wake
                 onClose()
             }) { Text("Salvar") }
         },

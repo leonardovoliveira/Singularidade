@@ -22,7 +22,7 @@ class MainActivity : ComponentActivity() {
 
     private val microphone =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) vm.listen()
+            if (granted) vm.updateWake()
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -44,7 +44,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        if (savedInstanceState == null && intent.action == Intent.ACTION_ASSIST) talk()
+        if (savedInstanceState == null) {
+            if (intent.action == Intent.ACTION_ASSIST) talk()
+            else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                microphone.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -56,6 +61,12 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         vm.refreshApps()
+        vm.setResumed(true)
+    }
+
+    override fun onPause() {
+        vm.setResumed(false)
+        super.onPause()
     }
 
     override fun onStop() {

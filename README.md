@@ -17,8 +17,8 @@ Configurações > Aplicativos > Escolher aplicativos padrão > Aplicativo de in�
 (Os nomes dos menus podem variar na One UI.)
 
 ## Usar
-- Toque na singularidade: falar.
-- Segure o dedo nela: configurar o Home Assistant.
+- Toque na singularidade ou diga "Sexta-feira", espere a resposta e fale o comando.
+- Segure o dedo nela: Home Assistant, voz e palavra de ativação.
 - Arraste para cima: gaveta de apps. Para baixo ou voltar: fechar.
 - Segure um app: informações do app.
 
@@ -40,6 +40,6 @@ Perguntas livres ("quem descobriu o Brasil?") também vão para o Assist. Para q
 responda, configure um agente de conversa com IA como o assistente preferido.
 
 ## Limites desta versão
-- Não há palavra de ativação ("Jarvis") com escuta contínua: é preciso tocar.
+- "Sexta-feira" só é ouvida com a launcher aberta na tela (gasta bateria; dá para desligar).
 - "Pesquisar" abre o navegador; não lê os resultados.
 - Sem widgets, pastas ou contagem de notificações.

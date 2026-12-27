@@ -37,6 +37,14 @@ class Settings(context: Context) {
             prefs.edit().putString("token", Base64.encodeToString(data, Base64.NO_WRAP)).apply()
         }
 
+    var voice: String
+        get() = prefs.getString("voice", "") ?: ""
+        set(v) = prefs.edit().putString("voice", v).apply()
+
+    var wakeEnabled: Boolean
+        get() = prefs.getBoolean("wake", true)
+        set(v) = prefs.edit().putBoolean("wake", v).apply()
+
     private fun key(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (store.getKey("ha_token", null) as? SecretKey)?.let { return it }

@@ -12,13 +12,17 @@ sealed interface Command {
 }
 
 object Commands {
-    private val wake = Regex("^(ei |ok |olá )?(jarvis|singularidade)[, ]*", RegexOption.IGNORE_CASE)
+    private val wake = Regex("^(?:(?:ei|ok|olá|oi)[, ]+)?(?:sexta[ -]+feira|singularidade)(?![\\p{L}])[,.!? ]*", RegexOption.IGNORE_CASE)
+    private val polite = Regex("^(?:por favor|eu quero que você|quero que você|eu quero|quero|eu gostaria de|gostaria de|eu preciso|preciso|você pode|você poderia|pode|poderia|consegue)[, ]+", RegexOption.IGNORE_CASE)
+    private val please = Regex("[, ]+por favor[.!?]*$", RegexOption.IGNORE_CASE)
     private val open = Regex("^(?:abr(?:ir|e|a)|inici(?:ar|a|e))\\s+(?:o |a )?(?:aplicativo |app )?(.+)$", RegexOption.IGNORE_CASE)
     private val search = Regex("^(?:pesquis(?:ar|a|e)|busc(?:ar|a)|busque|procur(?:ar|a|e)|googl(?:ar|e))\\s+(?:por |sobre )?(.+)$", RegexOption.IGNORE_CASE)
     private val calc = Regex("^(?:quanto (?:é|dá|e)|calcul(?:ar|a|e))\\s+(.+)$", RegexOption.IGNORE_CASE)
 
     fun parse(input: String): Command {
-        val text = input.trim().replace(wake, "").trim()
+        var text = input.trim().replace(wake, "").replace(please, "")
+        while (polite.containsMatchIn(text)) text = text.replace(polite, "")
+        text = text.trim()
         open.find(text)?.let { return Command.OpenApp(it.groupValues[1].trim(), text) }
         search.find(text)?.let { return Command.Search(it.groupValues[1].trim()) }
         val expression = calc.find(text)?.groupValues?.get(1) ?: text

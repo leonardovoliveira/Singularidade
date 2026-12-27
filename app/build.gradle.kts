@@ -1,3 +1,5 @@
+import java.net.URI
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -12,8 +14,8 @@ android {
         applicationId = "br.com.singularidade"
         minSdk = 31
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 2
+        versionName = "0.2"
     }
     // Chave fixa: permite instalar atualizações por cima. Mantenha o repositório privado.
     signingConfigs {
@@ -35,6 +37,8 @@ android {
 dependencies {
     val bom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(bom)
+    implementation("com.alphacephei:vosk-android:0.3.75@aar")
+    implementation("net.java.dev.jna:jna:5.18.1@aar")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
@@ -44,3 +48,26 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     testImplementation("junit:junit:4.13.2")
 }
+
+// Baixa o modelo de voz em português (31 MB, Apache 2.0) usado pela palavra "Sexta-feira".
+val wakeModelUrl = "https://alphacephei.com/vosk/models/vosk-model-small-pt-0.3.zip"
+val wakeModelDir = file("src/main/assets/model-pt")
+
+val downloadWakeModel by tasks.registering {
+    onlyIf { !wakeModelDir.resolve("uuid").exists() }
+    doLast {
+        val zip = layout.buildDirectory.file("vosk-pt.zip").get().asFile
+        zip.parentFile.mkdirs()
+        URI(wakeModelUrl).toURL().openStream().use { input -> zip.outputStream().use { input.copyTo(it) } }
+        copy {
+            from(zipTree(zip))
+            into(wakeModelDir)
+            // remove a pasta raiz de dentro do zip
+            eachFile { relativePath = RelativePath(true, *relativePath.segments.drop(1).toTypedArray()) }
+            includeEmptyDirs = false
+        }
+        wakeModelDir.resolve("uuid").writeText("vosk-model-small-pt-0.3")
+    }
+}
+
+tasks.named("preBuild") { dependsOn(downloadWakeModel) }

@@ -1,6 +1,8 @@
 package br.com.singularidade
 
+import android.Manifest
 import android.app.Application
+import android.content.pm.PackageManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -18,8 +20,13 @@ import java.util.Locale
 enum class Mode { IDLE, LISTENING, THINKING, SPEAKING }
 
 class AssistantViewModel(app: Application) : AndroidViewModel(app) {
-    var mode by mutableStateOf(Mode.IDLE)
-        private set
+    private var currentMode by mutableStateOf(Mode.IDLE)
+    var mode: Mode
+        get() = currentMode
+        private set(value) {
+            currentMode = value
+            updateWake()
+        }
     var level by mutableFloatStateOf(0f)
         private set
     var heard by mutableStateOf("")
@@ -33,28 +40,64 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     val settings = Settings(app)
     private var request: Job? = null
 
-    private val voice = Voice(
+    private var resumed = false
+
+    private val voice: Voice = Voice(
         context = app,
+        settings = settings,
         onLevel = { level = it },
         onText = ::handle,
         onError = ::answer,
         onThinking = { mode = Mode.THINKING },
-        onSpeechEnd = { viewModelScope.launch { if (mode == Mode.SPEAKING) mode = Mode.IDLE } }
+        onSpeechEnd = { if (mode == Mode.SPEAKING) mode = Mode.IDLE },
+        onGreetingEnd = { if (mode == Mode.LISTENING) startRecognition() }
     )
+
+    private val wakeWord: WakeWord = WakeWord(app, onReady = ::updateWake, onWake = ::wake)
+
+    /** A palavra de ativação só é ouvida com a launcher na tela e o assistente parado. */
+    fun updateWake() {
+        val allowed = getApplication<Application>().checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (resumed && allowed && settings.wakeEnabled && currentMode == Mode.IDLE) wakeWord.start()
+        else wakeWord.stop()
+    }
+
+    fun setResumed(value: Boolean) {
+        resumed = value
+        updateWake()
+    }
+
+    fun nextVoice() = voice.nextVoice()
 
     fun refreshApps() {
         viewModelScope.launch { apps = Apps.load(getApplication()) }
     }
 
     fun listen() {
+        prepare()
+        startRecognition()
+    }
+
+    private fun wake() {
+        prepare()
+        voice.greet()
+    }
+
+    private fun prepare() {
         request?.cancel()
         heard = ""
         reply = ""
         mode = Mode.LISTENING
+    }
+
+    private fun startRecognition() {
         voice.listen()
     }
 
     fun pause() {
+        // ao abrir um app, deixa a frase terminar
+        if (mode == Mode.SPEAKING) return
         voice.stop()
         if (mode != Mode.THINKING) mode = Mode.IDLE
     }
@@ -67,7 +110,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
             is Command.OpenApp -> {
                 val app = Commands.matchApp(command.name, apps) { it.label }
                 if (app != null) {
-                    answer("Abrindo ${app.label}.")
+                    answer(listOf("Abrindo ${app.label}.", "Claro, abrindo ${app.label}.", "É pra já.").random())
                     Apps.open(context, app)
                 } else {
                     // pode ser um dispositivo: "abrir a cortina"
@@ -76,7 +119,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
             }
             is Command.Calculate -> {
                 val format = DecimalFormat("#,##0.######", DecimalFormatSymbols(Locale("pt", "BR")))
-                answer("O resultado é ${format.format(command.result)}.")
+                answer("Dá ${format.format(command.result)}.")
             }
             is Command.Search -> {
                 answer("Pesquisando ${command.query}.")
@@ -98,5 +141,8 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         voice.speak(text)
     }
 
-    override fun onCleared() = voice.release()
+    override fun onCleared() {
+        wakeWord.stop()
+        voice.release()
+    }
 }

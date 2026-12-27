@@ -20,11 +20,18 @@ class CommandsTest {
     }
 
     @Test fun comandos() {
-        assertEquals("WhatsApp", (Commands.parse("Jarvis, abrir o WhatsApp") as Command.OpenApp).name)
+        assertEquals("WhatsApp", (Commands.parse("Sexta-feira, abrir o WhatsApp") as Command.OpenApp).name)
         assertEquals(Command.Search("receita de bolo"), Commands.parse("pesquise por receita de bolo"))
         assertEquals(Command.Calculate(8.0), Commands.parse("quanto é 10 menos 2"))
         assertEquals(Command.Home("ligar a luz da sala"), Commands.parse("ligar a luz da sala"))
         assertEquals(Command.Time, Commands.parse("Que horas são?"))
+    }
+
+    @Test fun pedidosNaturais() {
+        fun app(s: String) = (Commands.parse(s) as Command.OpenApp).name
+        assertEquals("home assistant", app("quero abrir o home assistant"))
+        assertEquals("câmera", app("sexta feira, você pode abrir a câmera, por favor?"))
+        assertEquals(Command.Home("ligar a luz"), Commands.parse("por favor pode ligar a luz"))
     }
 
     @Test fun apps() {
