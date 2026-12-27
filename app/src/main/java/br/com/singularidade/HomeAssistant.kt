@@ -8,7 +8,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
+import java.io.IOException
+import java.net.ConnectException
+import java.net.MalformedURLException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.KeyStore
@@ -22,8 +27,22 @@ class Settings(context: Context) {
     private val prefs = context.getSharedPreferences("config", Context.MODE_PRIVATE)
 
     var url: String
-        get() = prefs.getString("url", "") ?: ""
-        set(v) = prefs.edit().putString("url", v.trim().trimEnd('/')).apply()
+        get() = address(prefs.getString("url", "") ?: "")
+        set(v) = prefs.edit().putString("url", address(v)).apply()
+
+    /** Segundo endereço, tentado quando o primeiro não responde. */
+    var url2: String
+        get() = address(prefs.getString("url2", "") ?: "")
+        set(v) = prefs.edit().putString("url2", address(v)).apply()
+
+    private fun address(v: String): String {
+        val s = v.filterNot { it.isWhitespace() }.trimEnd('/')
+        return if (s.isEmpty() || "://" in s) s else "http://$s"
+    }
+
+    var continuous: Boolean
+        get() = prefs.getBoolean("continuous", true)
+        set(v) = prefs.edit().putBoolean("continuous", v).apply()
 
     var token: String
         get() = runCatching {
@@ -35,7 +54,7 @@ class Settings(context: Context) {
         set(v) {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, key())
-            val data = cipher.iv + cipher.doFinal(v.trim().toByteArray())
+            val data = cipher.iv + cipher.doFinal(v.filterNot { it.isWhitespace() }.toByteArray())
             prefs.edit().putString("token", Base64.encodeToString(data, Base64.NO_WRAP)).apply()
         }
 
@@ -52,13 +71,9 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("ai", true)
         set(v) = prefs.edit().putBoolean("ai", v).apply()
 
-    var neuralVoice: Boolean
-        get() = prefs.getBoolean("neural", true)
-        set(v) = prefs.edit().putBoolean("neural", v).apply()
-
-    var neuralName: String
-        get() = prefs.getString("neuralName", "aoede") ?: "aoede"
-        set(v) = prefs.edit().putString("neuralName", v).apply()
+    var captions: Boolean
+        get() = prefs.getBoolean("captions", false)
+        set(v) = prefs.edit().putBoolean("captions", v).apply()
 
     var wakeEnabled: Boolean
         get() = prefs.getBoolean("wake", true)
@@ -103,30 +118,70 @@ object HomeAssistant {
                 false
             )
         } catch (e: Exception) {
-            Answer("Não consegui falar com o Home Assistant.", false)
+            Answer("Não consegui falar com o Home Assistant. ${reason(e)}", false)
         }
     }
 
-    /** Gera a fala com a voz neural do Home Assistant e grava em [target]. */
-    suspend fun speech(settings: Settings, text: String, voice: String, target: File) = withContext(Dispatchers.IO) {
-        val engines = entities(settings, "tts.")
-        val engine = engines.firstOrNull { "google_ai" in it || "gemini" in it }
-            ?: engines.firstOrNull { "cloud" in it }
-            ?: error("sem voz neural")
-        val body = JSONObject().put("engine_id", engine).put("message", text)
-        if ("cloud" !in engine) body.put("options", JSONObject().put("voice", voice))
-        val path = JSONObject(request(settings, "/api/tts_get_url", body)).getString("path")
-        val audio = URL(settings.url + path).openConnection() as HttpURLConnection
-        audio.connectTimeout = 5_000
-        audio.readTimeout = 20_000
-        val partial = File(target.path + ".tmp")
-        try {
-            audio.inputStream.use { input -> partial.outputStream().use { input.copyTo(it) } }
-            check(partial.length() > 0 && partial.renameTo(target))
-        } finally {
-            audio.disconnect()
-            partial.delete()
+    /** Diagnóstico de cada endereço, para a tela de configurações. */
+    suspend fun test(settings: Settings): String = withContext(Dispatchers.IO) {
+        val token = settings.token
+        if (token.isEmpty()) return@withContext "Falta o token."
+        listOf(settings.url, settings.url2).filter { it.isNotEmpty() }.joinToString("\n") { base ->
+            var connection: HttpURLConnection? = null
+            val result = try {
+                connection = URL("$base/api/").openConnection() as HttpURLConnection
+                connection.connectTimeout = 5_000
+                connection.readTimeout = 10_000
+                connection.instanceFollowRedirects = false
+                connection.setRequestProperty("Authorization", "Bearer $token")
+                when (val code = connection.responseCode) {
+                    200 -> "conectado."
+                    401 -> "token recusado (401). Crie um token novo."
+                    403 -> "acesso bloqueado (403). Veja o arquivo ip_bans.yaml no Home Assistant."
+                    in 300..399 -> "redirecionou ($code). Use o endereço https."
+                    else -> "erro $code."
+                }
+            } catch (e: Exception) {
+                reason(e)
+            } finally {
+                connection?.disconnect()
+            }
+            "$base: $result"
+        }.ifEmpty { "Falta a URL." }
+    }
+
+    private fun reason(e: Exception): String = when (e) {
+        is SocketTimeoutException -> "Sem resposta: confira a VPN (Tailscale) ou a rede."
+        is UnknownHostException -> "Endereço não encontrado."
+        is ConnectException -> "Conexão recusada: confira o IP e a porta."
+        is MalformedURLException -> "URL inválida."
+        is SSLException -> "Falha no certificado https."
+        else -> "${e.javaClass.simpleName}: ${e.message}"
+    }
+
+    /** Endereço que respondeu por último. */
+    @Volatile
+    private var active = ""
+
+    /** Conecta antes de enviar, para o pedido nunca ser executado duas vezes. */
+    private fun open(settings: Settings, path: String, configure: HttpURLConnection.() -> Unit): HttpURLConnection {
+        val bases = listOf(active, settings.url, settings.url2)
+            .filter { it.isNotEmpty() && (it == settings.url || it == settings.url2) }
+            .distinct()
+        var failure: Exception = MalformedURLException()
+        for (base in bases) {
+            try {
+                val connection = URL(base + path).openConnection() as HttpURLConnection
+                connection.connectTimeout = 4_000
+                connection.configure()
+                connection.connect()
+                active = base
+                return connection
+            } catch (e: IOException) {
+                failure = e
+            }
         }
+        throw failure
     }
 
     private class HttpError(val code: Int) : Exception()
@@ -153,18 +208,19 @@ object HomeAssistant {
     }
 
     private fun request(settings: Settings, path: String, body: JSONObject?): String {
-        val connection = URL(settings.url + path).openConnection() as HttpURLConnection
-        try {
-            connection.connectTimeout = 5_000
-            connection.readTimeout = 30_000
-            connection.instanceFollowRedirects = false
-            connection.setRequestProperty("Authorization", "Bearer ${settings.token}")
+        val token = settings.token
+        val connection = open(settings, path) {
+            readTimeout = 30_000
+            instanceFollowRedirects = false
+            setRequestProperty("Authorization", "Bearer $token")
             if (body != null) {
-                connection.requestMethod = "POST"
-                connection.doOutput = true
-                connection.setRequestProperty("Content-Type", "application/json")
-                connection.outputStream.use { it.write(body.toString().toByteArray()) }
+                requestMethod = "POST"
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
             }
+        }
+        try {
+            if (body != null) connection.outputStream.use { it.write(body.toString().toByteArray()) }
             if (connection.responseCode != 200) throw HttpError(connection.responseCode)
             return connection.inputStream.bufferedReader().use { it.readText() }
         } finally {

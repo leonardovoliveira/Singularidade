@@ -28,6 +28,9 @@ Exemplos: "abrir câmera", "quanto é 15 por cento de 200",
 Também: "liga para Fernando" (telefone, usa seus contatos) e "toca música no celular".
 Se um app não for encontrado, escolha na lista: o apelido fica salvo.
 
+Com a escuta contínua, depois de ativar não é preciso repetir "Sexta-feira": ela volta a ouvir
+após cada resposta, até a tela ser bloqueada ou você dizer "parar". Vale só com a launcher na tela.
+
 ## Home Assistant e Tuya
 1. No Home Assistant, adicione a integração oficial **Tuya** e entre com sua conta
    do app Tuya/Smart Life.
@@ -42,12 +45,11 @@ trafega sem criptografia, então use apenas na sua rede local.
 Perguntas livres ("quem descobriu o Brasil?") também vão para o Assist. Para que ele
 responda, configure um agente de conversa com IA como o assistente preferido.
 
-## IA e voz neural (opcionais, via Home Assistant)
-Com a integração **Google Gemini** instalada:
-- Nas opções do agente de conversa, permita o controle do Home Assistant.
-  Frases que o Assist local não entende são repassadas a ele (e enviadas ao Google).
-- A voz neural usa a entidade de texto para fala do Gemini. Há limite de uso no plano
-  gratuito; quando falha, o app usa a voz do celular.
+## IA (opcional, via Home Assistant)
+Com a integração **Google Gemini**, permita o controle do Home Assistant nas opções do agente.
+Frases que o Assist local não entende são repassadas a ele (e enviadas ao Google).
+
+A fala usa a voz do próprio celular. Legendas ficam desligadas; ative nas configurações.
 
 ## Limites desta versão
 - "Sexta-feira" só é ouvida com a launcher aberta na tela (gasta bateria; dá para desligar).

@@ -73,7 +73,10 @@ fun HomeScreen(vm: AssistantViewModel, onOrbTap: () -> Unit) {
                     indication = null,
                     onClickLabel = "Falar com o assistente",
                     onClick = onOrbTap,
-                    onLongClick = { showSettings = true }
+                    onLongClick = {
+                        vm.openSettings()
+                        showSettings = true
+                    }
                 )
         )
 
@@ -81,21 +84,27 @@ fun HomeScreen(vm: AssistantViewModel, onOrbTap: () -> Unit) {
             Modifier.align(Alignment.BottomCenter).padding(horizontal = 32.dp, vertical = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(vm.heard, color = Color.Gray, fontSize = 14.sp, textAlign = TextAlign.Center, maxLines = 2)
-            Spacer(Modifier.height(8.dp))
-            Text(
-                when {
-                    vm.mode != Mode.LISTENING -> vm.reply
-                    vm.micReady -> "Pode falar…"
-                    else -> "Um instante…"
-                },
-                color = Color.White,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Light,
-                textAlign = TextAlign.Center,
-                maxLines = 5,
-                overflow = TextOverflow.Ellipsis
-            )
+            if (vm.captions) {
+                Text(vm.heard, color = Color.Gray, fontSize = 14.sp, textAlign = TextAlign.Center, maxLines = 2)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    when {
+                        vm.mode != Mode.LISTENING || vm.reply.isNotEmpty() -> vm.reply
+                        vm.micReady -> "Pode falar…"
+                        else -> "Um instante…"
+                    },
+                    color = Color.White,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Light,
+                    textAlign = TextAlign.Center,
+                    maxLines = 5,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (vm.session) {
+                Spacer(Modifier.height(12.dp))
+                Text("● Escuta ativa · diga \"parar\"", color = Color(0xFF00E5FF), fontSize = 12.sp)
+            }
             Spacer(Modifier.height(20.dp))
             Box(Modifier.size(width = 40.dp, height = 3.dp).background(Color.DarkGray))
         }
@@ -103,7 +112,7 @@ fun HomeScreen(vm: AssistantViewModel, onOrbTap: () -> Unit) {
 
     vm.choices?.let { choices ->
         AlertDialog(
-            onDismissRequest = { vm.choices = null },
+            onDismissRequest = vm::dismissChoices,
             title = { Text(choices.title) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -114,31 +123,34 @@ fun HomeScreen(vm: AssistantViewModel, onOrbTap: () -> Unit) {
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { vm.choices = null }) { Text("Cancelar") } }
+            confirmButton = { TextButton(onClick = vm::dismissChoices) { Text("Cancelar") } }
         )
     }
 
     if (showSettings) SettingsDialog(vm) {
         showSettings = false
-        vm.updateWake()
+        vm.closeSettings()
     }
 }
 
 @Composable
 private fun SettingsDialog(vm: AssistantViewModel, onClose: () -> Unit) {
     val settings = vm.settings
+    var captions by remember { mutableStateOf(settings.captions) }
     var ai by remember { mutableStateOf(settings.useAi) }
-    var neural by remember { mutableStateOf(settings.neuralVoice) }
     var wake by remember { mutableStateOf(settings.wakeEnabled) }
     var url by remember { mutableStateOf(settings.url) }
+    var url2 by remember { mutableStateOf(settings.url2) }
+    var continuous by remember { mutableStateOf(settings.continuous) }
     var token by remember { mutableStateOf(settings.token) }
 
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("Configurações (0.4)") },
+        title = { Text("Configurações (0.6)") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(url, { url = it }, label = { Text("URL (http://192.168.x.x:8123)") }, singleLine = true)
+                OutlinedTextField(url2, { url2 = it }, label = { Text("URL alternativa (opcional)") }, singleLine = true)
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     token, { token = it },
@@ -146,6 +158,17 @@ private fun SettingsDialog(vm: AssistantViewModel, onClose: () -> Unit) {
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation()
                 )
+                TextButton(onClick = {
+                    settings.url = url
+                    settings.url2 = url2
+                    settings.token = token
+                    vm.testConnection()
+                }) { Text("Testar conexão") }
+                if (vm.diagnosis.isNotEmpty()) Text(vm.diagnosis, fontSize = 13.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Escuta contínua", Modifier.weight(1f))
+                    Switch(continuous, { continuous = it })
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Ouvir \"Sexta-feira\"", Modifier.weight(1f))
                     Switch(wake, { wake = it })
@@ -155,24 +178,21 @@ private fun SettingsDialog(vm: AssistantViewModel, onClose: () -> Unit) {
                     Switch(ai, { ai = it })
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Voz neural (Gemini)", Modifier.weight(1f))
-                    Switch(neural, { neural = it })
+                    Text("Mostrar legendas", Modifier.weight(1f))
+                    Switch(captions, { captions = it })
                 }
-                TextButton(onClick = {
-                    settings.url = url
-                    settings.token = token
-                    settings.neuralVoice = neural
-                    vm.nextVoice()
-                }) { Text("Trocar e testar a voz") }
+                TextButton(onClick = vm::nextVoice) { Text("Trocar e testar a voz") }
             }
         },
         confirmButton = {
             TextButton(onClick = {
                 settings.url = url
+                settings.url2 = url2
+                settings.continuous = continuous
                 settings.token = token
                 settings.wakeEnabled = wake
                 settings.useAi = ai
-                settings.neuralVoice = neural
+                settings.captions = captions
                 onClose()
             }) { Text("Salvar") }
         },

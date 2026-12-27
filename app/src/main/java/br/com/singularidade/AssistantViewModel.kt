@@ -2,11 +2,16 @@ package br.com.singularidade
 
 import android.Manifest
 import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
@@ -50,6 +55,15 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     private var request: Job? = null
 
     private var resumed = false
+    /** Escuta contínua: vale até bloquear a tela ou dizer "parar". */
+    var session by mutableStateOf(false)
+        private set
+    private var failures = 0
+    private var settingsOpen = false
+    var captions by mutableStateOf(false)
+        private set
+    var diagnosis by mutableStateOf("")
+        private set
 
     private val voice: Voice = Voice(
         context = app,
@@ -57,7 +71,8 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         onLevel = { level = it },
         onText = ::handle,
         onReady = { micReady = true },
-        onError = ::answer,
+        onError = ::recognitionFailed,
+        onSilence = ::silence,
         onThinking = { mode = Mode.THINKING },
         onSpeechEnd = ::speechEnded,
         onGreetingEnd = { if (mode == Mode.LISTENING) startRecognition() }
@@ -69,13 +84,91 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     fun updateWake() {
         val allowed = getApplication<Application>().checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
-        if (resumed && allowed && settings.wakeEnabled && currentMode == Mode.IDLE) wakeWord.start()
+        if (resumed && allowed && settings.wakeEnabled && !session && currentMode == Mode.IDLE) wakeWord.start()
         else wakeWord.stop()
     }
 
     fun setResumed(value: Boolean) {
         resumed = value
         updateWake()
+        resumeSession()
+    }
+
+    private val screenOff = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) = endSession()
+    }
+
+    init {
+        captions = settings.captions
+        ContextCompat.registerReceiver(
+            app, screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+    }
+
+    private fun endSession() {
+        session = false
+        afterSpeech = null
+        choices = null
+        request?.cancel()
+        voice.stop()
+        mode = Mode.IDLE
+    }
+
+    private fun resumeSession() {
+        if (!session || !resumed || settingsOpen || choices != null || mode != Mode.IDLE) return
+        mode = Mode.LISTENING
+        startRecognition()
+    }
+
+    private fun silence() {
+        failures = 0
+        if (mode != Mode.LISTENING && mode != Mode.THINKING) return
+        if (!session) return answer("Não entendi.")
+        mode = Mode.IDLE
+        resumeSession()
+    }
+
+    private fun recognitionFailed(message: String) {
+        // desiste depois de três falhas seguidas, para não ficar em repetição
+        if (session && ++failures < 3) {
+            mode = Mode.IDLE
+            resumeSession()
+        } else {
+            session = false
+            answer(message)
+        }
+    }
+
+    fun openSettings() {
+        settingsOpen = true
+        diagnosis = ""
+        voice.stop()
+        mode = Mode.IDLE
+    }
+
+    fun closeSettings() {
+        settingsOpen = false
+        captions = settings.captions
+        if (!settings.continuous) session = false
+        updateWake()
+        resumeSession()
+    }
+
+    fun testConnection() {
+        diagnosis = "Testando…"
+        viewModelScope.launch {
+            val context = getApplication<Application>()
+            val contacts =
+                if (context.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED)
+                    "Contatos com telefone: ${Phone.contacts(context).size}"
+                else "Contatos: sem permissão."
+            diagnosis = HomeAssistant.test(settings) + "\n" + contacts
+        }
+    }
+
+    fun dismissChoices() {
+        choices = null
+        resumeSession()
     }
 
     fun nextVoice() = voice.nextVoice()
@@ -85,11 +178,15 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun listen() {
+        session = settings.continuous
+        failures = 0
         prepare()
         startRecognition()
     }
 
     private fun wake() {
+        session = settings.continuous
+        failures = 0
         prepare()
         voice.greet()
     }
@@ -99,7 +196,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         mode = Mode.IDLE
         val action = afterSpeech
         afterSpeech = null
-        action?.invoke()
+        if (action != null) action() else resumeSession()
     }
 
     private fun prepare() {
@@ -134,6 +231,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
             }
         } ?: alternatives.first()
         heard = text
+        failures = 0
         mode = Mode.THINKING
         val context = getApplication<Application>()
         when (val command = Commands.parse(text)) {
@@ -151,6 +249,10 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             is Command.Call -> call(command.target, text)
+            Command.Sleep -> {
+                session = false
+                answer("Até logo.")
+            }
             is Command.Play ->
                 if (Apps.play(context, command.query)) answer("Colocando pra tocar.")
                 else answer("Não achei um app de música que aceite esse pedido.")
@@ -203,15 +305,18 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
             return answer("Preciso de acesso aos contatos para ligar.")
         }
         request = viewModelScope.launch {
-            val found = Commands.matchContacts(target, Phone.contacts(context)) { it.name }
-            when (found.size) {
-                0 -> answer("Não encontrei $target nos contatos.")
-                1 -> dial(found[0].name, found[0].number)
+            val contacts = Phone.contacts(context)
+            val found = Commands.matchContacts(target, contacts) { it.name }
+            val options = found.ifEmpty { Commands.similarContacts(target, contacts, { it.name }) }
+            when {
+                contacts.isEmpty() -> answer("Não consegui ler nenhum contato. Verifique a permissão do app.")
+                found.size == 1 -> dial(found[0].name, found[0].number)
+                options.isEmpty() -> answer("Não encontrei $target entre os ${contacts.size} contatos.")
                 else -> {
-                    choices = Choices("Ligar para quem?", found.take(8).map {
+                    choices = Choices("Ligar para quem?", options.take(8).map {
                         Choice("${it.name}\n${it.number}") { dial(it.name, it.number) }
                     })
-                    answer("Encontrei mais de um número. Toque no que você quer.")
+                    answer("Toque no contato que você quer.")
                 }
             }
         }
@@ -253,6 +358,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        getApplication<Application>().unregisterReceiver(screenOff)
         wakeWord.stop()
         voice.release()
     }

@@ -59,6 +59,19 @@ class CommandsTest {
         assertEquals(0, Commands.matchContacts("Fernand", contacts) { it }.size)
     }
 
+    @Test fun encerrarEContatos() {
+        assertEquals(Command.Sleep, Commands.parse("pode parar"))
+        assertEquals(Command.Sleep, Commands.parse("parar de ouvir"))
+        assertEquals(Command.Call("Fernando"), Commands.parse("liga para Fernando no celular"))
+        val contacts = listOf("Fernando ❤️", "Zé (Trabalho)", "Ana-Clara", "Bruno")
+        fun match(s: String) = Commands.matchContacts(s, contacts) { it }
+        assertEquals(listOf("Fernando ❤️"), match("Fernando"))
+        assertEquals(listOf("Zé (Trabalho)"), match("o Zé"))
+        assertEquals(listOf("Ana-Clara"), match("Ana Clara"))
+        assertEquals("Fernando ❤️", Commands.similarContacts("Fernandu", contacts, { it }).first())
+        assertEquals(emptyList<String>(), Commands.similarContacts("Roberto", contacts, { it }))
+    }
+
     @Test fun apps() {
         val apps = listOf("Câmera", "Google Maps", "YouTube", "YouTube Music")
         fun match(s: String) = Commands.matchApp(s, apps) { it }

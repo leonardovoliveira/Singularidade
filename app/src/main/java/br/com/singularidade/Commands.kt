@@ -10,6 +10,8 @@ sealed interface Command {
     data class Calculate(val result: Double) : Command
     data class Search(val query: String) : Command
     data object Time : Command
+    /** Encerra a escuta contínua. */
+    data object Sleep : Command
     /** Tudo o que não é local vai para o Assist do Home Assistant. */
     data class Home(val text: String) : Command
 }
@@ -38,11 +40,17 @@ object Commands {
     private val search = Regex("^(?:pesquis(?:ar|a|e)|busc(?:ar|a)|busque|procur(?:ar|a|e)|googl(?:ar|e))\\s+(?:por |sobre )?(.+)$", RegexOption.IGNORE_CASE)
     private val calc = Regex("^(?:quanto (?:é|dá|e)|calcul(?:ar|a|e))\\s+(.+)$", RegexOption.IGNORE_CASE)
 
+    private val sleep = Regex("^(?:parar|pare|chega|descansar|dormir|encerrar|tchau|ate logo)(?: de (?:ouvir|escutar))?(?:[, ]+sexta[ -]feira)?[.!]*$")
+
     fun parse(input: String): Command {
         var text = input.trim().replace(wake, "").replace(please, "")
         while (polite.containsMatchIn(text)) text = text.replace(polite, "")
         text = text.trim()
-        call.find(text)?.let { return Command.Call(it.groupValues[1].trim()) }
+        if (sleep.matches(plain(text))) return Command.Sleep
+        call.find(text)?.let {
+            val target = it.groupValues[1].replace(Regex("\\s+(?:no|pelo) (?:celular|telefone)$", RegexOption.IGNORE_CASE), "")
+            return Command.Call(target.trim())
+        }
         play.find(text)?.let {
             val query = it.groupValues[1].trim()
                 .replace(Regex("^(?:uma |alguma |a )?(?:música|musica)(?: (?:do|da|de))?\\s*", RegexOption.IGNORE_CASE), "")
@@ -106,14 +114,37 @@ object Commands {
         }.take(limit)
     }
 
-    /** Contatos cujo nome é o dito, ou contém todas as palavras ditas. Sem aproximações. */
+    /** Nome sem acentos, emojis ou pontuação, separado em palavras. */
+    private fun words(s: String): List<String> =
+        plain(s).split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
+
+    private fun contactWords(spoken: String): List<String> =
+        words(spoken).dropWhile { it in setOf("o", "a", "meu", "minha") }
+
+    /** Contatos cujo nome é o dito, ou contém todas as palavras ditas. Pode ligar direto. */
     fun <T> matchContacts(spoken: String, contacts: List<T>, name: (T) -> String): List<T> {
-        val said = plain(spoken).replace(Regex("^(?:(?:o|a|meu|minha) )+"), "").trim()
+        val said = contactWords(spoken)
         if (said.isEmpty()) return emptyList()
-        val exact = contacts.filter { plain(name(it)) == said }
+        val exact = contacts.filter { words(name(it)) == said }
         if (exact.isNotEmpty()) return exact
-        val words = said.split(" ")
-        return contacts.filter { c -> plain(name(c)).split(" ").let { parts -> words.all { it in parts } } }
+        return contacts.filter { words(name(it)).containsAll(said) }
+    }
+
+    /** Nomes parecidos. Só para mostrar na tela: a pessoa precisa tocar. */
+    fun <T> similarContacts(spoken: String, contacts: List<T>, name: (T) -> String, limit: Int = 6): List<T> {
+        val said = contactWords(spoken)
+        if (said.isEmpty()) return emptyList()
+        return contacts.mapNotNull { contact ->
+            val parts = words(name(contact))
+            if (parts.isEmpty()) return@mapNotNull null
+            val score = said.sumOf { word ->
+                parts.minOf {
+                    if (word.length >= 3 && it.startsWith(word)) 0.1
+                    else distance(word, it).toDouble() / maxOf(word.length, it.length)
+                }
+            } / said.size
+            if (score <= 0.4) contact to score else null
+        }.sortedBy { it.second }.take(limit).map { it.first }
     }
 
     private fun distance(a: String, b: String): Int {

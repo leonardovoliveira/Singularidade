@@ -12,10 +12,10 @@ android {
 
     defaultConfig {
         applicationId = "br.com.singularidade"
-        minSdk = 31
+        minSdk = 33
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.4"
+        versionCode = 6
+        versionName = "0.6"
     }
     // Chave fixa: permite instalar atualizações por cima. Mantenha o repositório privado.
     signingConfigs {

@@ -12,21 +12,35 @@ import kotlinx.coroutines.withContext
 data class Contact(val name: String, val number: String)
 
 object Phone {
+    private class Entry(val id: Long, val name: String, val number: String, val priority: Int)
+
+    /** Um número por contato: o padrão; senão o celular; senão o primeiro. */
     suspend fun contacts(context: Context): List<Contact> = withContext(Dispatchers.IO) {
-        val list = mutableListOf<Contact>()
+        val entries = mutableListOf<Entry>()
         context.contentResolver.query(
             PhoneData.CONTENT_URI,
-            arrayOf(PhoneData.DISPLAY_NAME, PhoneData.NUMBER),
+            arrayOf(
+                PhoneData.CONTACT_ID, PhoneData.DISPLAY_NAME, PhoneData.NUMBER,
+                PhoneData.TYPE, PhoneData.IS_SUPER_PRIMARY
+            ),
             null, null, PhoneData.DISPLAY_NAME
         )?.use {
             while (it.moveToNext()) {
-                val name = it.getString(0) ?: continue
-                val number = it.getString(1) ?: continue
-                list += Contact(name, number)
+                val name = it.getString(1) ?: continue
+                val number = it.getString(2) ?: continue
+                val priority = when {
+                    it.getInt(4) != 0 -> 2
+                    it.getInt(3) == PhoneData.TYPE_MOBILE -> 1
+                    else -> 0
+                }
+                entries += Entry(it.getLong(0), name, number, priority)
             }
         }
-        // o mesmo número costuma aparecer duas vezes (telefone e WhatsApp)
-        list.distinctBy { it.name to it.number.filter(Char::isDigit).takeLast(8) }
+        entries.groupBy { it.id }
+            .map { (_, numbers) -> numbers.maxBy { it.priority } }
+            // contato repetido em duas contas, com o mesmo número
+            .distinctBy { Commands.key(it.name) to it.number.filter(Char::isDigit).takeLast(8) }
+            .map { Contact(it.name, it.number) }
     }
 
     /** Sem permissão, ou em números curtos (emergência), só abre o discador. */
