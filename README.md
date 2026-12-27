@@ -39,6 +39,13 @@ trafega sem criptografia, então use apenas na sua rede local.
 Perguntas livres ("quem descobriu o Brasil?") também vão para o Assist. Para que ele
 responda, configure um agente de conversa com IA como o assistente preferido.
 
+## IA e voz neural (opcionais, via Home Assistant)
+Com a integração **Google Gemini** instalada:
+- Nas opções do agente de conversa, permita o controle do Home Assistant.
+  Frases que o Assist local não entende são repassadas a ele (e enviadas ao Google).
+- A voz neural usa a entidade de texto para fala do Gemini. Há limite de uso no plano
+  gratuito; quando falha, o app usa a voz do celular.
+
 ## Limites desta versão
 - "Sexta-feira" só é ouvida com a launcher aberta na tela (gasta bateria; dá para desligar).
 - "Pesquisar" abre o navegador; não lê os resultados.

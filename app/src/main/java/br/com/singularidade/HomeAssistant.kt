@@ -6,7 +6,9 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.KeyStore
@@ -41,6 +43,18 @@ class Settings(context: Context) {
         get() = prefs.getString("voice", "") ?: ""
         set(v) = prefs.edit().putString("voice", v).apply()
 
+    var useAi: Boolean
+        get() = prefs.getBoolean("ai", true)
+        set(v) = prefs.edit().putBoolean("ai", v).apply()
+
+    var neuralVoice: Boolean
+        get() = prefs.getBoolean("neural", true)
+        set(v) = prefs.edit().putBoolean("neural", v).apply()
+
+    var neuralName: String
+        get() = prefs.getString("neuralName", "aoede") ?: "aoede"
+        set(v) = prefs.edit().putString("neuralName", v).apply()
+
     var wakeEnabled: Boolean
         get() = prefs.getBoolean("wake", true)
         set(v) = prefs.edit().putBoolean("wake", v).apply()
@@ -59,37 +73,95 @@ class Settings(context: Context) {
     }
 }
 
+data class Answer(val text: String, val understood: Boolean)
+
 object HomeAssistant {
-    /** Envia a frase ao Assist e devolve a resposta falada. */
-    suspend fun ask(settings: Settings, text: String): String = withContext(Dispatchers.IO) {
-        val url = settings.url
-        val token = settings.token
-        if (url.isEmpty() || token.isEmpty()) {
-            return@withContext "Configure o Home Assistant segurando o dedo na singularidade."
+    /**
+     * Tenta primeiro o Assist local (rápido). Se ele não entender,
+     * repassa a frase ao agente de IA configurado no Home Assistant (ex.: Gemini).
+     */
+    suspend fun ask(settings: Settings, text: String): Answer = withContext(Dispatchers.IO) {
+        if (settings.url.isEmpty() || settings.token.isEmpty()) {
+            return@withContext Answer("Configure o Home Assistant segurando o dedo na singularidade.", false)
         }
-        var connection: HttpURLConnection? = null
         try {
-            connection = URL("$url/api/conversation/process").openConnection() as HttpURLConnection
-            connection.requestMethod = "POST"
-            connection.connectTimeout = 5_000
-            connection.readTimeout = 20_000
-            connection.doOutput = true
-            connection.instanceFollowRedirects = false
-            connection.setRequestProperty("Authorization", "Bearer $token")
-            connection.setRequestProperty("Content-Type", "application/json")
-            val body = JSONObject().put("text", text).put("language", "pt-BR").toString()
-            connection.outputStream.use { it.write(body.toByteArray()) }
-            when (val code = connection.responseCode) {
-                200 -> JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
-                    .getJSONObject("response").getJSONObject("speech")
-                    .getJSONObject("plain").getString("speech")
-                401 -> "O Home Assistant recusou o token."
-                else -> "O Home Assistant respondeu com erro $code."
-            }
+            val local = converse(settings, text, null)
+            if (local.understood || !settings.useAi) return@withContext local
+            val agent = pick(entities(settings, "conversation.").filter { it != "conversation.home_assistant" })
+                ?: return@withContext local
+            runCatching { converse(settings, text, agent) }.getOrNull()?.takeIf { it.understood } ?: local
+        } catch (e: HttpError) {
+            Answer(
+                if (e.code == 401) "O Home Assistant recusou o token."
+                else "O Home Assistant respondeu com erro ${e.code}.",
+                false
+            )
         } catch (e: Exception) {
-            "Não consegui falar com o Home Assistant."
+            Answer("Não consegui falar com o Home Assistant.", false)
+        }
+    }
+
+    /** Gera a fala com a voz neural do Home Assistant e grava em [target]. */
+    suspend fun speech(settings: Settings, text: String, voice: String, target: File) = withContext(Dispatchers.IO) {
+        val engines = entities(settings, "tts.")
+        val engine = engines.firstOrNull { "google_ai" in it || "gemini" in it }
+            ?: engines.firstOrNull { "cloud" in it }
+            ?: error("sem voz neural")
+        val body = JSONObject().put("engine_id", engine).put("message", text)
+        if ("cloud" !in engine) body.put("options", JSONObject().put("voice", voice))
+        val path = JSONObject(request(settings, "/api/tts_get_url", body)).getString("path")
+        val audio = URL(settings.url + path).openConnection() as HttpURLConnection
+        audio.connectTimeout = 5_000
+        audio.readTimeout = 20_000
+        val partial = File(target.path + ".tmp")
+        try {
+            audio.inputStream.use { input -> partial.outputStream().use { input.copyTo(it) } }
+            check(partial.length() > 0 && partial.renameTo(target))
         } finally {
-            connection?.disconnect()
+            audio.disconnect()
+            partial.delete()
+        }
+    }
+
+    private class HttpError(val code: Int) : Exception()
+
+    private fun pick(agents: List<String>) =
+        agents.firstOrNull { "google" in it || "gemini" in it } ?: agents.firstOrNull()
+
+    private fun entities(settings: Settings, prefix: String): List<String> {
+        val states = JSONArray(request(settings, "/api/states", null))
+        return (0 until states.length())
+            .map { states.getJSONObject(it).getString("entity_id") }
+            .filter { it.startsWith(prefix) }
+    }
+
+    private fun converse(settings: Settings, text: String, agent: String?): Answer {
+        val body = JSONObject().put("text", text).put("language", "pt-BR")
+        if (agent != null) body.put("agent_id", agent)
+        val response = JSONObject(request(settings, "/api/conversation/process", body)).getJSONObject("response")
+        return Answer(
+            response.getJSONObject("speech").getJSONObject("plain").getString("speech"),
+            response.optString("response_type") != "error"
+        )
+    }
+
+    private fun request(settings: Settings, path: String, body: JSONObject?): String {
+        val connection = URL(settings.url + path).openConnection() as HttpURLConnection
+        try {
+            connection.connectTimeout = 5_000
+            connection.readTimeout = 30_000
+            connection.instanceFollowRedirects = false
+            connection.setRequestProperty("Authorization", "Bearer ${settings.token}")
+            if (body != null) {
+                connection.requestMethod = "POST"
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json")
+                connection.outputStream.use { it.write(body.toString().toByteArray()) }
+            }
+            if (connection.responseCode != 200) throw HttpError(connection.responseCode)
+            return connection.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            connection.disconnect()
         }
     }
 }

@@ -6,6 +6,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -82,7 +84,11 @@ fun HomeScreen(vm: AssistantViewModel, onOrbTap: () -> Unit) {
             Text(vm.heard, color = Color.Gray, fontSize = 14.sp, textAlign = TextAlign.Center, maxLines = 2)
             Spacer(Modifier.height(8.dp))
             Text(
-                if (vm.mode == Mode.LISTENING) "Ouvindo…" else vm.reply,
+                when {
+                    vm.mode != Mode.LISTENING -> vm.reply
+                    vm.micReady -> "Pode falar…"
+                    else -> "Um instante…"
+                },
                 color = Color.White,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Light,
@@ -104,15 +110,17 @@ fun HomeScreen(vm: AssistantViewModel, onOrbTap: () -> Unit) {
 @Composable
 private fun SettingsDialog(vm: AssistantViewModel, onClose: () -> Unit) {
     val settings = vm.settings
+    var ai by remember { mutableStateOf(settings.useAi) }
+    var neural by remember { mutableStateOf(settings.neuralVoice) }
     var wake by remember { mutableStateOf(settings.wakeEnabled) }
     var url by remember { mutableStateOf(settings.url) }
     var token by remember { mutableStateOf(settings.token) }
 
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("Configurações") },
+        title = { Text("Configurações (0.3)") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(url, { url = it }, label = { Text("URL (http://192.168.x.x:8123)") }, singleLine = true)
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
@@ -125,7 +133,20 @@ private fun SettingsDialog(vm: AssistantViewModel, onClose: () -> Unit) {
                     Text("Ouvir \"Sexta-feira\"", Modifier.weight(1f))
                     Switch(wake, { wake = it })
                 }
-                TextButton(onClick = vm::nextVoice) { Text("Trocar e testar a voz") }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Usar a IA do Home Assistant", Modifier.weight(1f))
+                    Switch(ai, { ai = it })
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Voz neural (Gemini)", Modifier.weight(1f))
+                    Switch(neural, { neural = it })
+                }
+                TextButton(onClick = {
+                    settings.url = url
+                    settings.token = token
+                    settings.neuralVoice = neural
+                    vm.nextVoice()
+                }) { Text("Trocar e testar a voz") }
             }
         },
         confirmButton = {
@@ -133,6 +154,8 @@ private fun SettingsDialog(vm: AssistantViewModel, onClose: () -> Unit) {
                 settings.url = url
                 settings.token = token
                 settings.wakeEnabled = wake
+                settings.useAi = ai
+                settings.neuralVoice = neural
                 onClose()
             }) { Text("Salvar") }
         },

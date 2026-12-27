@@ -29,6 +29,8 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         }
     var level by mutableFloatStateOf(0f)
         private set
+    var micReady by mutableStateOf(false)
+        private set
     var heard by mutableStateOf("")
         private set
     var reply by mutableStateOf("")
@@ -47,6 +49,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         settings = settings,
         onLevel = { level = it },
         onText = ::handle,
+        onReady = { micReady = true },
         onError = ::answer,
         onThinking = { mode = Mode.THINKING },
         onSpeechEnd = { if (mode == Mode.SPEAKING) mode = Mode.IDLE },
@@ -92,6 +95,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun startRecognition() {
+        micReady = false
         voice.listen()
     }
 
@@ -102,20 +106,24 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         if (mode != Mode.THINKING) mode = Mode.IDLE
     }
 
-    private fun handle(text: String) {
+    private fun handle(alternatives: List<String>) {
+        // entre as hipóteses do reconhecimento, prefere a que é um comando conhecido
+        val text = alternatives.firstOrNull {
+            when (val c = Commands.parse(it)) {
+                is Command.OpenApp -> Commands.matchApp(c.name, apps) { app -> app.label } != null
+                is Command.Home -> Commands.exactApp(c.text, apps) { app -> app.label } != null
+                else -> true
+            }
+        } ?: alternatives.first()
         heard = text
         mode = Mode.THINKING
         val context = getApplication<Application>()
         when (val command = Commands.parse(text)) {
             is Command.OpenApp -> {
                 val app = Commands.matchApp(command.name, apps) { it.label }
-                if (app != null) {
-                    answer(listOf("Abrindo ${app.label}.", "Claro, abrindo ${app.label}.", "É pra já.").random())
-                    Apps.open(context, app)
-                } else {
-                    // pode ser um dispositivo: "abrir a cortina"
-                    askHome(command.original)
-                }
+                // sem app com esse nome, pode ser um dispositivo: "abrir a cortina"
+                if (app != null) open(app)
+                else askHome(command.original, "Não encontrei um app chamado ${command.name}.")
             }
             is Command.Calculate -> {
                 val format = DecimalFormat("#,##0.######", DecimalFormatSymbols(Locale("pt", "BR")))
@@ -126,12 +134,23 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
                 Apps.search(context, command.query)
             }
             Command.Time -> answer("São " + LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm")) + ".")
-            is Command.Home -> askHome(command.text)
+            is Command.Home -> {
+                val app = Commands.exactApp(command.text, apps) { it.label }
+                if (app != null) open(app) else askHome(command.text)
+            }
         }
     }
 
-    private fun askHome(text: String) {
-        request = viewModelScope.launch { answer(HomeAssistant.ask(settings, text)) }
+    private fun open(app: AppInfo) {
+        answer(listOf("Abrindo ${app.label}.", "Claro, abrindo ${app.label}.", "É pra já.").random())
+        Apps.open(getApplication(), app)
+    }
+
+    private fun askHome(text: String, otherwise: String? = null) {
+        request = viewModelScope.launch {
+            val result = HomeAssistant.ask(settings, text)
+            answer(if (result.understood || otherwise == null) result.text else otherwise)
+        }
     }
 
     private fun answer(text: String) {

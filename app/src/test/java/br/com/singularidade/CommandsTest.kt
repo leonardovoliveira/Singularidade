@@ -34,6 +34,16 @@ class CommandsTest {
         assertEquals(Command.Home("ligar a luz"), Commands.parse("por favor pode ligar a luz"))
     }
 
+    @Test fun nomesDeApps() {
+        val apps = listOf("WhatsApp", "Spotify", "Home Assistant", "Instagram")
+        fun open(s: String) = Commands.matchApp((Commands.parse(s) as Command.OpenApp).name, apps) { it }
+        assertEquals("WhatsApp", open("abre o zap"))
+        assertEquals("Spotify", open("abril spotfy"))
+        assertEquals("Instagram", open("entrar no insta"))
+        assertEquals("Home Assistant", Commands.exactApp("home assistant", apps) { it })
+        assertNull(Commands.exactApp("quarto", apps) { it })
+    }
+
     @Test fun apps() {
         val apps = listOf("Câmera", "Google Maps", "YouTube", "YouTube Music")
         fun match(s: String) = Commands.matchApp(s, apps) { it }
