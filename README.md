@@ -1,4 +1,4 @@
-# Singularidade: launcher minimalista para o Galaxy Z Fold 8
+# Singularidade: launcher minimalista para Android
 
 ## Gerar o APK
 
