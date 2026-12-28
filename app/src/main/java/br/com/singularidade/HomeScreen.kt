@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -43,59 +44,71 @@ fun HomeScreen(vm: AssistantViewModel, onOrbTap: () -> Unit) {
             }
             .safeDrawingPadding()
     ) {
-        // Funciona na tela externa e na interna (quase quadrada) do Fold.
-        val orb = minOf(maxWidth * 0.9f, maxHeight * 0.55f, 460.dp)
+        // tela interna do Fold ou tablet: há espaço para a agenda
+        val large = maxWidth >= 520.dp && maxHeight >= 500.dp
+        val sideBySide = large && maxWidth > maxHeight
+        // calculado aqui: dentro de Row/Column o maxWidth da tela não é acessível
+        val panelWidth = minOf(maxWidth * 0.46f, 400.dp)
 
-        ClockWidget(
-            vm.weather,
-            Modifier.align(Alignment.TopCenter).padding(start = 20.dp, end = 20.dp, top = 12.dp)
-        )
-
-        Singularity(
-            vm.mode,
-            vm.level,
-            vm.drawerOpen,
-            Modifier
-                .align(Alignment.Center)
-                .size(orb)
-                .combinedClickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClickLabel = "Falar com o assistente",
-                    onClick = onOrbTap,
-                    onLongClick = {
-                        vm.openSettings()
-                        showSettings = true
-                    }
+        val orb: @Composable (Modifier) -> Unit = { area ->
+            BoxWithConstraints(area, contentAlignment = Alignment.Center) {
+                Singularity(
+                    vm.mode,
+                    vm.level,
+                    vm.drawerOpen,
+                    Modifier
+                        .size(minOf(maxWidth * 0.95f, maxHeight, 460.dp))
+                        .combinedClickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClickLabel = "Falar com o assistente",
+                            onClick = onOrbTap,
+                            onLongClick = {
+                                vm.openSettings()
+                                showSettings = true
+                            }
+                        )
                 )
-        )
+            }
+        }
+        val clock: @Composable () -> Unit = { ClockWidget(vm.weather) }
+        val calendar: @Composable (Modifier) -> Unit = { area ->
+            CalendarWidget(vm.events, vm.calendarAllowed, vm::refreshEvents, area)
+        }
+        val player: @Composable () -> Unit = {
+            vm.nowPlaying?.let { PlayerWidget(it, Modifier.widthIn(max = 440.dp).fillMaxWidth()) }
+        }
 
         Column(
-            Modifier.align(Alignment.BottomCenter).padding(horizontal = 32.dp, vertical = 24.dp),
+            Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            if (vm.captions) {
-                Text(vm.heard, color = Color.Gray, fontSize = 14.sp, textAlign = TextAlign.Center, maxLines = 2)
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    when {
-                        vm.mode != Mode.LISTENING || vm.reply.isNotEmpty() -> vm.reply
-                        vm.micReady -> "Pode falar…"
-                        else -> "Um instante…"
-                    },
-                    color = Color.White,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Light,
-                    textAlign = TextAlign.Center,
-                    maxLines = 5,
-                    overflow = TextOverflow.Ellipsis
-                )
+            if (sideBySide) {
+                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Column(
+                        Modifier.width(panelWidth).fillMaxHeight(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        clock()
+                        player()
+                        calendar(Modifier.fillMaxWidth().weight(1f, fill = false))
+                    }
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        orb(Modifier.weight(1f).fillMaxWidth())
+                        Status(vm)
+                    }
+                }
+            } else {
+                clock()
+                if (large) {
+                    Spacer(Modifier.height(12.dp))
+                    calendar(Modifier.widthIn(max = 440.dp).fillMaxWidth().heightIn(max = 180.dp))
+                }
+                orb(Modifier.weight(1f).fillMaxWidth())
+                Status(vm)
+                player()
             }
-            if (vm.session) {
-                Spacer(Modifier.height(12.dp))
-                Text("● Escuta ativa · diga \"parar\"", color = Color(0xFF00E5FF), fontSize = 12.sp)
-            }
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(12.dp))
             Box(Modifier.size(width = 40.dp, height = 3.dp).background(Color.DarkGray))
         }
     }
@@ -123,6 +136,35 @@ fun HomeScreen(vm: AssistantViewModel, onOrbTap: () -> Unit) {
     }
 }
 
+/** Legendas (opcionais) e indicador de escuta. */
+@Composable
+private fun Status(vm: AssistantViewModel) {
+    Column(Modifier.padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (vm.captions) {
+            Text(vm.heard, color = Color.Gray, fontSize = 14.sp, textAlign = TextAlign.Center, maxLines = 2)
+            Spacer(Modifier.height(8.dp))
+            Text(
+                when {
+                    vm.mode != Mode.LISTENING || vm.reply.isNotEmpty() -> vm.reply
+                    vm.micReady -> "Pode falar…"
+                    else -> "Um instante…"
+                },
+                color = Color.White,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Light,
+                textAlign = TextAlign.Center,
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (vm.session) {
+            Spacer(Modifier.height(8.dp))
+            Text("● Escuta ativa · diga \"parar\"", color = Color(0xFF00E5FF), fontSize = 12.sp)
+        }
+        Spacer(Modifier.height(10.dp))
+    }
+}
+
 @Composable
 private fun SettingsDialog(vm: AssistantViewModel, onClose: () -> Unit) {
     val settings = vm.settings
@@ -136,7 +178,7 @@ private fun SettingsDialog(vm: AssistantViewModel, onClose: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("Configurações (0.8)") },
+        title = { Text("Configurações (0.9)") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(url, { url = it }, label = { Text("URL (http://192.168.x.x:8123)") }, singleLine = true)
@@ -175,6 +217,13 @@ private fun SettingsDialog(vm: AssistantViewModel, onClose: () -> Unit) {
                 }
                 TextButton(onClick = vm::nextVoice) { Text("Trocar e testar a voz") }
                 TextButton(onClick = { settings.musicPlayer = "" }) { Text("Escolher outro app de música") }
+                val context = LocalContext.current
+                TextButton(onClick = { MediaSessions.askAccess(context) }) {
+                    Text(
+                        if (MediaSessions.allowed(context)) "Acesso ao reprodutor: ativado"
+                        else "Ativar player e música automática"
+                    )
+                }
             }
         },
         confirmButton = {

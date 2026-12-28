@@ -16,6 +16,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
@@ -53,6 +54,14 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     private var weatherTime = 0L
     private var weatherJob: Job? = null
     private var appsJob: Job? = null
+    var nowPlaying by mutableStateOf<NowPlaying?>(null)
+        private set
+    var events by mutableStateOf<List<Event>>(emptyList())
+        private set
+    var calendarAllowed by mutableStateOf(false)
+        private set
+    private var eventsJob: Job? = null
+    private val media = MediaMonitor(app) { nowPlaying = it }
     var choices by mutableStateOf<Choices?>(null)
     var permissionRequest by mutableStateOf<Array<String>?>(null)
     private var waitingPermission: String? = null
@@ -103,7 +112,26 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         if (value && session && mode == Mode.IDLE && PhoneControls.musicPlaying(getApplication())) session = false
         updateWake()
         resumeSession()
-        if (value) refreshWeather()
+        if (value) {
+            refreshWeather()
+            media.start()
+            refreshEvents()
+        } else {
+            media.stop()
+            eventsJob?.cancel()
+        }
+    }
+
+    /** Atualiza a agenda agora e a cada 5 minutos com a launcher na tela. */
+    fun refreshEvents() {
+        eventsJob?.cancel()
+        eventsJob = viewModelScope.launch {
+            while (true) {
+                calendarAllowed = Agenda.allowed(getApplication())
+                events = Agenda.load(getApplication())
+                delay(300_000)
+            }
+        }
     }
 
     /** No máximo a cada 10 minutos; o último valor vale por até uma hora. */
@@ -369,13 +397,16 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         afterSpeech = {
             if (!PhoneControls.play(context, app, query)) answer("Não achei um app de música.")
         }
+        val hint =
+            if (query.isNotEmpty() && !MediaSessions.allowed(context)) " Para tocar sozinho, ative o player nas configurações."
+            else ""
         answer(
             when {
                 app == null -> "Colocando pra tocar."
-                query.isNotEmpty() && !PhoneControls.canSearch(context, app) ->
+                query.isNotEmpty() && !PhoneControls.canSearch(context, app) && !MediaSessions.allowed(context) ->
                     "Abrindo ${app.label}. Escolha a música por lá."
                 else -> "Tocando no ${app.label}."
-            }
+            } + hint
         )
     }
 
@@ -468,6 +499,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         getApplication<Application>().unregisterReceiver(screenOff)
         wakeWord.release()
+        media.stop()
         voice.release()
     }
 }

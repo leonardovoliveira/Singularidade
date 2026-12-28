@@ -81,10 +81,14 @@ object PhoneControls {
 
     /** Abre o reprodutor e começa a tocar. [app] nulo deixa o Android escolher. */
     fun play(context: Context, app: AppInfo?, query: String): Boolean {
-        val asked = Apps.start(context, search(app?.component?.packageName, query))
+        val packageName = app?.component?.packageName
+        val before = packageName?.let { MediaSessions.title(MediaSessions.of(context, it)) }.orEmpty()
+        val asked = Apps.start(context, search(packageName, query))
         if (!asked && (app == null || !Apps.open(context, app))) return false
-        // muitos apps só abrem: aperta "play" depois que carregam
-        if (query.isEmpty() || !asked) {
+        if (packageName != null && MediaSessions.allowed(context)) {
+            MediaSessions.ensurePlaying(context, packageName, query, before)
+        } else if (query.isEmpty() || !asked) {
+            // sem o acesso ao reprodutor, resta apertar "play" depois que o app carregar
             Handler(Looper.getMainLooper()).postDelayed({ media(context, MediaAction.RESUME) }, 3_000)
         }
         return true
