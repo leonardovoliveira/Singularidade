@@ -45,6 +45,15 @@ trafega sem criptografia, então use apenas na sua rede local.
 Perguntas livres ("quem descobriu o Brasil?") também vão para o Assist. Para que ele
 responda, configure um agente de conversa com IA como o assistente preferido.
 
+## Ordem dos comandos
+Primeiro o celular; a casa só quando a frase cita um objeto ou cômodo, usa "ligar/desligar/abrir/fechar"
+ou é uma pergunta.
+
+No celular: abrir apps, ligar, "toca Legião Urbana no Deezer", "pausa", "próxima música",
+"aumenta o volume", "liga a lanterna", "timer de 10 minutos", "alarme para as 7 e meia",
+"liga o bluetooth" (abre a tela), "que dia é hoje".
+Para a casa: "ligar a luz da sala", "toca música na Alexa".
+
 ## IA (opcional, via Home Assistant)
 Com a integração **Google Gemini**, permita o controle do Home Assistant nas opções do agente.
 Frases que o Assist local não entende são repassadas a ele (e enviadas ao Google).

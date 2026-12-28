@@ -84,6 +84,35 @@ class CommandsTest {
         assertEquals("Chuva", Weather("rainy", 28.0, null).label)
     }
 
+    @Test fun celularPrimeiro() {
+        fun p(s: String) = Commands.parse(s)
+        val deezer = Commands.players.getValue("deezer")
+        assertEquals(Command.Play(""), p("toca uma música"))
+        assertEquals(Command.Play(""), p("quero ouvir música"))
+        assertEquals(Command.Play(""), p("abre o reprodutor de música"))
+        assertEquals(Command.Play("Legião Urbana", deezer), p("toca Legião Urbana no Deezer"))
+        assertEquals(Command.Play("Evidências"), p("coloca a música Evidências no celular"))
+        assertEquals(Command.Home("toca música na Alexa"), p("toca música na Alexa"))
+        assertEquals(Command.Media(MediaAction.PAUSE), p("pausa a música"))
+        assertEquals(Command.Media(MediaAction.PAUSE), p("pode parar a música"))
+        assertEquals(Command.Media(MediaAction.NEXT), p("próxima música"))
+        assertEquals(Command.Sleep, p("parar"))
+        assertEquals(Command.Volume(true), p("aumenta o volume"))
+        assertEquals(Command.Volume(false), p("abaixa o som"))
+        assertEquals(Command.Torch(true), p("liga a lanterna"))
+        assertEquals(Command.Torch(false), p("apagar a lanterna"))
+        assertEquals(Command.Panel(true), p("liga o bluetooth"))
+        assertEquals(Command.Timer(600), p("cria um timer de 10 minutos"))
+        assertEquals(Command.Timer(1800), p("me avisa em meia hora"))
+        assertEquals(Command.Alarm(7, 30), p("coloca um alarme para as 7 e meia"))
+        assertEquals(Command.Alarm(19, 0), p("me acorda às 7 da noite"))
+        assertEquals(Command.Date, p("que dia é hoje?"))
+        assertEquals(true, Commands.forHomeAssistant("liga o ventilador do quarto"))
+        assertEquals(true, Commands.forHomeAssistant("quem descobriu o Brasil"))
+        assertEquals(false, Commands.forHomeAssistant("manda uma mensagem para o João"))
+        assertEquals(false, Commands.isHomeThing("cloud code"))
+    }
+
     @Test fun apps() {
         val apps = listOf("Câmera", "Google Maps", "YouTube", "YouTube Music")
         fun match(s: String) = Commands.matchApp(s, apps) { it }

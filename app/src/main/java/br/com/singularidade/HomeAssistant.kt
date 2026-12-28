@@ -67,6 +67,10 @@ class Settings(context: Context) {
 
     fun learn(said: String, component: String) = prefs.edit().putString("apelido:$said", component).apply()
 
+    var musicPlayer: String
+        get() = prefs.getString("player", "") ?: ""
+        set(v) = prefs.edit().putString("player", v).apply()
+
     var voice: String
         get() = prefs.getString("voice", "") ?: ""
         set(v) = prefs.edit().putString("voice", v).apply()

@@ -1,11 +1,9 @@
 package br.com.singularidade
 
-import android.app.SearchManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.provider.MediaStore
 import android.provider.Settings as AndroidSettings
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -59,14 +57,6 @@ object Apps {
     fun search(context: Context, query: String) = start(
         context,
         Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(query)))
-    )
-
-    /** Pede ao app de música para tocar; devolve false se nenhum aceitar. */
-    fun play(context: Context, query: String): Boolean = start(
-        context,
-        Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
-            .putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
-            .putExtra(SearchManager.QUERY, query)
     )
 
     fun start(context: Context, intent: Intent): Boolean {

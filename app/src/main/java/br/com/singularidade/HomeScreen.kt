@@ -136,7 +136,7 @@ private fun SettingsDialog(vm: AssistantViewModel, onClose: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("Configurações (0.7)") },
+        title = { Text("Configurações (0.8)") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(url, { url = it }, label = { Text("URL (http://192.168.x.x:8123)") }, singleLine = true)
@@ -174,6 +174,7 @@ private fun SettingsDialog(vm: AssistantViewModel, onClose: () -> Unit) {
                     Switch(captions, { captions = it })
                 }
                 TextButton(onClick = vm::nextVoice) { Text("Trocar e testar a voz") }
+                TextButton(onClick = { settings.musicPlayer = "" }) { Text("Escolher outro app de música") }
             }
         },
         confirmButton = {

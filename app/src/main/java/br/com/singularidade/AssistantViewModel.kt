@@ -19,6 +19,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
+import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -65,6 +66,8 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     var session by mutableStateOf(false)
         private set
     private var failures = 0
+    /** A escuta atual foi retomada sozinha, sem toque nem "Sexta-feira". */
+    private var followUp = false
     private var settingsOpen = false
     var captions by mutableStateOf(false)
         private set
@@ -96,6 +99,8 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setResumed(value: Boolean) {
         resumed = value
+        // com música tocando ao voltar, a escuta contínua ouviria a letra
+        if (value && session && mode == Mode.IDLE && PhoneControls.musicPlaying(getApplication())) session = false
         updateWake()
         resumeSession()
         if (value) refreshWeather()
@@ -140,6 +145,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     private fun resumeSession() {
         if (!session || !resumed || settingsOpen || choices != null || mode != Mode.IDLE) return
         mode = Mode.LISTENING
+        followUp = true
         startRecognition()
     }
 
@@ -203,6 +209,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun listen() {
+        followUp = false
         session = settings.continuous
         failures = 0
         prepare()
@@ -210,6 +217,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun wake() {
+        followUp = false
         session = settings.continuous
         failures = 0
         prepare()
@@ -264,13 +272,9 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
                 val app = findApp(command.name)
                 when {
                     app != null -> open(app)
-                    command.saidApp -> suggest(command.name)
-                    // pode ser um dispositivo: "abrir a cortina"
-                    else -> request = viewModelScope.launch {
-                        val result = HomeAssistant.ask(settings, command.original)
-                        // a IA responde mesmo sem achar nada; só vale se for ação na casa
-                        if (result.acted) answer(result.text) else suggest(command.name)
-                    }
+                    // só vai para a casa se for um objeto da casa: "abrir a cortina"
+                    !command.saidApp && Commands.isHomeThing(command.name) -> askHome(command.original)
+                    else -> suggest(command.name)
                 }
             }
             is Command.Call -> call(command.target, text)
@@ -278,9 +282,36 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
                 session = false
                 answer("Até logo.")
             }
-            is Command.Play ->
-                if (Apps.play(context, command.query)) answer("Colocando pra tocar.")
-                else answer("Não achei um app de música que aceite esse pedido.")
+            is Command.Play -> play(command.query, command.player)
+            is Command.Media -> {
+                PhoneControls.media(context, command.action)
+                if (command.action != MediaAction.PAUSE) session = false
+                answer(if (command.action == MediaAction.PAUSE) "Pausado." else "Certo.")
+            }
+            is Command.Volume -> answer(
+                if (PhoneControls.volume(context, command.up, command.max)) "Certo."
+                else "Não consegui mudar o volume."
+            )
+            is Command.Torch -> answer(
+                if (!PhoneControls.torch(context, command.on)) "Não consegui usar a lanterna."
+                else if (command.on) "Lanterna ligada." else "Lanterna desligada."
+            )
+            is Command.Panel -> {
+                answer("O Android pede que você toque para ligar ou desligar.")
+                PhoneControls.panel(context, command.bluetooth)
+            }
+            is Command.Timer -> answer(
+                if (PhoneControls.timer(context, command.seconds)) "Timer iniciado."
+                else "Não consegui criar o timer."
+            )
+            is Command.Alarm -> answer(
+                if (PhoneControls.alarm(context, command.hour, command.minute))
+                    "Alarme às %d:%02d.".format(command.hour, command.minute)
+                else "Não consegui criar o alarme."
+            )
+            Command.Date -> answer(
+                "Hoje é " + LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, d 'de' MMMM", Locale("pt", "BR"))) + "."
+            )
             is Command.Calculate -> {
                 val format = DecimalFormat("#,##0.######", DecimalFormatSymbols(Locale("pt", "BR")))
                 answer("Dá ${format.format(command.result)}.")
@@ -292,9 +323,60 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
             Command.Time -> answer("São " + LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm")) + ".")
             is Command.Home -> {
                 val app = Commands.exactApp(command.text, apps) { it.label }
-                if (app != null) open(app) else askHome(command.text)
+                when {
+                    app != null -> open(app)
+                    Commands.forHomeAssistant(command.text) -> askHome(command.text)
+                    // conversa solta ouvida na escuta contínua: fica em silêncio
+                    followUp -> {
+                        mode = Mode.IDLE
+                        resumeSession()
+                    }
+                    else -> answer("Ainda não sei fazer isso no celular.")
+                }
             }
         }
+    }
+
+    private fun play(query: String, requested: String) {
+        val players = Commands.players.values.distinct()
+            .mapNotNull { id -> apps.firstOrNull { it.component.packageName == id } }
+        fun byId(id: String) = players.firstOrNull { it.component.packageName == id }
+        if (requested.isNotEmpty()) {
+            val app = byId(requested) ?: return answer("Esse app de música não está instalado.")
+            settings.musicPlayer = requested
+            return start(app, query)
+        }
+        val preferred = byId(settings.musicPlayer) ?: players.singleOrNull()
+        when {
+            preferred != null -> start(preferred, query)
+            players.isEmpty() -> start(null, query)
+            else -> {
+                choices = Choices("Em qual app tocar?", players.map { app ->
+                    Choice(app.label) {
+                        settings.musicPlayer = app.component.packageName
+                        start(app, query)
+                    }
+                })
+                answer("Em qual app? Vou lembrar da sua escolha.")
+            }
+        }
+    }
+
+    private fun start(app: AppInfo?, query: String) {
+        val context = getApplication<Application>()
+        session = false // a música não pode virar comando
+        // fala primeiro e abre depois, para a voz não se misturar com a música
+        afterSpeech = {
+            if (!PhoneControls.play(context, app, query)) answer("Não achei um app de música.")
+        }
+        answer(
+            when {
+                app == null -> "Colocando pra tocar."
+                query.isNotEmpty() && !PhoneControls.canSearch(context, app) ->
+                    "Abrindo ${app.label}. Escolha a música por lá."
+                else -> "Tocando no ${app.label}."
+            }
+        )
     }
 
     private fun findApp(name: String): AppInfo? {

@@ -5,8 +5,15 @@ import java.text.Normalizer
 sealed interface Command {
     data class OpenApp(val name: String, val original: String, val saidApp: Boolean = false) : Command
     data class Call(val target: String) : Command
-    /** Música no próprio celular; [query] vazio toca qualquer coisa. */
-    data class Play(val query: String) : Command
+    /** Música no próprio celular; [query] vazio toca qualquer coisa. [player] é o pacote do app pedido. */
+    data class Play(val query: String, val player: String = "") : Command
+    data class Media(val action: MediaAction) : Command
+    data class Volume(val up: Boolean, val max: Boolean = false) : Command
+    data class Torch(val on: Boolean) : Command
+    data class Panel(val bluetooth: Boolean) : Command
+    data class Timer(val seconds: Int) : Command
+    data class Alarm(val hour: Int, val minute: Int) : Command
+    data object Date : Command
     data class Calculate(val result: Double) : Command
     data class Search(val query: String) : Command
     data object Time : Command
@@ -16,7 +23,101 @@ sealed interface Command {
     data class Home(val text: String) : Command
 }
 
+enum class MediaAction { PAUSE, RESUME, NEXT, PREVIOUS }
+
 object Commands {
+    /** Nome falado -> pacote dos reprodutores conhecidos. */
+    val players = linkedMapOf(
+        "youtube music" to "com.google.android.apps.youtube.music",
+        "yt music" to "com.google.android.apps.youtube.music",
+        "apple music" to "com.apple.android.music",
+        "deezer" to "deezer.android.app",
+        "spotify" to "com.spotify.music",
+        "amazon music" to "com.amazon.mp3",
+        "samsung music" to "com.sec.android.app.music",
+        "tidal" to "com.aspiro.tidal"
+    )
+
+    private const val ON = "liga|ligar|ligue|acende|acender|acenda|ativa|ativar|ative"
+    private const val OFF = "desliga|desligar|desligue|apaga|apagar|apague|desativa|desativar|desative"
+    private const val ROOMS = "sala|quarto|cozinha|banheiro|varanda|corredor|closet|studio|escritorio|garagem"
+    private val homeThing = Regex(
+        "\\b(luz|luzes|lampadas?|ventilador|tomadas?|interruptor|cortinas?|ar condicionado|televisao|tv|alexa|" +
+            "aspirador|portao|fechadura|sensor|temperatura|umidade|casa|mesa|servico|caixa de som|$ROOMS)\\b"
+    )
+    private val homeVerb = Regex("^($ON|$OFF|abre|abrir|abra|fecha|fechar|feche|aumenta|aumentar|diminui|diminuir|abaixa)\\b")
+    private val question = Regex("^(quem|qual|quais|o que|como|onde|quando|por que|quanto|quantos|quantas|me diga|me fale|me conta|explique|sabe)\\b")
+    private val elsewhere = Regex("\\b(alexa|tv|televisao|caixa de som)\\b|\\b(na|no|em) ($ROOMS)\\b")
+
+    fun isHomeThing(text: String) = homeThing.containsMatchIn(plain(text))
+
+    /** Só o que parece ser da casa (ou uma pergunta) sai do celular. */
+    fun forHomeAssistant(text: String): Boolean = plain(text).let {
+        homeThing.containsMatchIn(it) || homeVerb.containsMatchIn(it) || question.containsMatchIn(it)
+    }
+
+    private val torch = Regex("^($ON|$OFF)(?: a)? lanterna(?: do celular)?$")
+    private val panel = Regex("^(?:$ON|$OFF|abre|abrir|abra)(?: o)? (wi-?fi|wi fi|bluetooth)(?: do celular)?$")
+    private val pause = Regex("^(?:(?:pausa|pausar|pause)(?: a| o)?(?: musica| video| som)?|(?:para|parar|pare)(?: a| o)? (?:musica|video|som))$")
+    private val resume = Regex("^(?:play|(?:continua|continuar|continue|retoma|retomar|despausa|despausar)(?: a| o)?(?: musica| video)?)$")
+    private val next = Regex("^(?:proxima|proximo|pula|pular|pule|avanca|avancar)(?: a| essa| esta)?(?: musica| faixa)?$")
+    private val previous = Regex("^(?:(?:volta|voltar|volte)(?: a)? (?:musica|faixa)(?: anterior)?|(?:(?:musica|faixa) )?anterior)$")
+    private val volume = Regex("^(aumenta|aumentar|aumente|sobe|subir|suba|abaixa|abaixar|abaixe|baixa|baixar|baixe|diminui|diminuir|diminua)(?: o)? (?:volume|som)(?: do celular| da musica)?$")
+    private val maxVolume = Regex("^(?:coloca(?:r)? o )?(?:volume|som) (?:no )?maximo$")
+    private val timer = Regex("^(?:(?:(?:cria|criar|crie|coloca|colocar|bota|botar|inicia|iniciar|define|definir)(?: um)? )?(?:um )?(?:timer|temporizador|cronometro) (?:de |para |pra )?|me (?:avisa|avise|lembra|lembre) (?:em|daqui a) )(\\d+|um|uma|meia) (segundos?|minutos?|horas?)$")
+    private val alarm = Regex("^(?:(?:(?:cria|criar|crie|coloca|colocar|bota|botar|define|definir|programa|programar)(?: um)? )?(?:um )?(?:alarme|despertador) (?:para |pra )?|me (?:acorda|acorde) )(?:as |a )?(\\d{1,2})(?:(?::|h| e )(\\d{1,2}|meia))?(?: horas?| h)?(?: da (manha|tarde|noite))?$")
+    private val play = Regex("^(?:toca|tocar|toque|reproduz|reproduzir|reproduza|ouvir|escutar|(?:coloca|colocar|bota|botar|poe)(?= (?:uma |a |alguma |minha )?(?:musica|playlist)))\\b ?(.*)$")
+    private val playerWords = Regex("^(?:o |a )?(?:musica|musicas|player|tocador|reprodutor(?: de musica)?)$")
+
+    /** Comandos do próprio aparelho, reconhecidos sem acentos. */
+    private fun device(text: String): Command? {
+        val said = plain(text).trimEnd('.', '!', '?', ' ')
+        torch.find(said)?.let { return Command.Torch(it.groupValues[1].matches(Regex(ON))) }
+        panel.find(said)?.let { return Command.Panel(it.groupValues[1] == "bluetooth") }
+        if (pause.matches(said)) return Command.Media(MediaAction.PAUSE)
+        if (resume.matches(said)) return Command.Media(MediaAction.RESUME)
+        if (next.matches(said)) return Command.Media(MediaAction.NEXT)
+        if (previous.matches(said)) return Command.Media(MediaAction.PREVIOUS)
+        volume.find(said)?.let {
+            return Command.Volume(it.groupValues[1].let { v -> v.startsWith("aum") || v.startsWith("sob") || v.startsWith("sub") })
+        }
+        if (maxVolume.matches(said)) return Command.Volume(up = true, max = true)
+        timer.find(said)?.let {
+            val (amount, unit) = it.destructured
+            val size = when { unit.startsWith("s") -> 1; unit.startsWith("m") -> 60; else -> 3600 }
+            val seconds = if (amount == "meia") size / 2 else (amount.toIntOrNull() ?: 1) * size
+            if (seconds in 1..86_400) return Command.Timer(seconds)
+        }
+        alarm.find(said)?.let {
+            val (h, m, period) = it.destructured
+            var hour = h.toInt()
+            if ((period == "tarde" || period == "noite") && hour < 12) hour += 12
+            val minute = if (m == "meia") 30 else m.toIntOrNull() ?: 0
+            if (hour in 0..23 && minute in 0..59) return Command.Alarm(hour, minute)
+        }
+        if (said.matches(Regex("que dia (?:e )?hoje|qual (?:e )?a data(?: de hoje)?"))) return Command.Date
+        return null
+    }
+
+    private fun music(text: String): Command? {
+        // plain() preserva o tamanho em português, então os índices valem para o original
+        val said = plain(text).trimEnd('.', '!', '?', ' ')
+        val match = play.find(said) ?: return null
+        if (elsewhere.containsMatchIn(said)) return Command.Home(text)
+        var rest = match.groups[1]?.let { text.substring(it.range.first, it.range.last + 1) }.orEmpty()
+        var player = ""
+        for ((name, id) in players.entries.toList() + mapOf("youtube" to players.getValue("youtube music")).entries) {
+            val asked = Regex("(?:^| )(?:no|na|pelo|pela|usando o|com o) $name\\b", RegexOption.IGNORE_CASE)
+            if (asked.containsMatchIn(rest)) {
+                player = id
+                rest = rest.replace(asked, "")
+                break
+            }
+        }
+        rest = rest.replace(Regex("\\s*\\b(?:no|pelo) (?:meu )?(?:celular|telefone)\\b", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("^\\s*(?:(?:uma|umas|a|as|alguma|algumas|minha) )?(?:(?:músicas?|musicas?)(?: (?:do|da|de))?)?(?=\\s|$)", RegexOption.IGNORE_CASE), "")
+        return Command.Play(rest.trim(), player)
+    }
     private val wake = Regex("^(?:(?:ei|ok|olá|oi)[, ]+)?(?:sexta[ -]+feira|singularidade)(?![\\p{L}])[,.!? ]*", RegexOption.IGNORE_CASE)
     private val polite = Regex("^(?:por favor|eu quero que você|quero que você|eu quero|quero|eu gostaria de|gostaria de|eu preciso|preciso|você pode|você poderia|pode|poderia|consegue)[, ]+", RegexOption.IGNORE_CASE)
     private val please = Regex("[, ]+por favor[.!?]*$", RegexOption.IGNORE_CASE)
@@ -30,7 +131,6 @@ object Commands {
         "^(?:(?:lig(?:a|ar|ue)|telefon(?:a|ar|e))|(?:faz|faça|fazer|faca) uma (?:ligação|chamada)) (?:para|pra|pro)\\s+(.+?)[.!?]*$",
         RegexOption.IGNORE_CASE
     )
-    private val play = Regex("^(?:toc(?:a|ar)|toque|reproduz(?:ir|a)?)\\s+(.+?)\\s+no (?:celular|telefone)[.!?]*$", RegexOption.IGNORE_CASE)
     // palavras em inglês que o reconhecimento em português costuma trocar
     private val heardAs = mapOf("cloud" to "claude", "clode" to "claude", "cloudy" to "claude")
     private val aliases = mapOf(
@@ -51,14 +151,13 @@ object Commands {
             val target = it.groupValues[1].replace(Regex("\\s+(?:no|pelo) (?:celular|telefone)$", RegexOption.IGNORE_CASE), "")
             return Command.Call(target.trim())
         }
-        play.find(text)?.let {
-            val query = it.groupValues[1].trim()
-                .replace(Regex("^(?:uma |alguma |a )?(?:música|musica)(?: (?:do|da|de))?\\s*", RegexOption.IGNORE_CASE), "")
-            return Command.Play(query)
-        }
+        device(text)?.let { return it }
+        music(text)?.let { return it }
         open.find(text)?.let {
             val saidApp = Regex("\\b(?:aplicativo|app)\\b", RegexOption.IGNORE_CASE).containsMatchIn(text)
-            return Command.OpenApp(it.groupValues[1].trim(), text, saidApp)
+            val name = it.groupValues[1].trim()
+            if (playerWords.matches(plain(name))) return Command.Play("")
+            return Command.OpenApp(name, text, saidApp)
         }
         search.find(text)?.let { return Command.Search(it.groupValues[1].trim()) }
         val expression = calc.find(text)?.groupValues?.get(1) ?: text
