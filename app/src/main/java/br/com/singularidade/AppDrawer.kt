@@ -1,7 +1,19 @@
 package br.com.singularidade
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.IntOffset
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -9,7 +21,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -42,7 +53,15 @@ fun AppDrawer(apps: List<AppInfo>, onClose: () -> Unit) {
     val settings = remember { Settings(context) }
     var folders by remember { mutableStateOf(settings.folders) }
     var openFolder by remember { mutableStateOf<String?>(null) }
-    var menuApp by remember { mutableStateOf<AppInfo?>(null) }
+    var selected by remember { mutableStateOf<List<String>>(emptyList()) }
+    var dragAt by remember { mutableStateOf<Offset?>(null) }
+    var target by remember { mutableStateOf<String?>(null) }
+    var areaHeight by remember { mutableIntStateOf(0) }
+    val grid = rememberLazyGridState()
+    val haptic = LocalHapticFeedback.current
+    fun toggle(id: String) {
+        selected = if (id in selected) selected - id else selected + id
+    }
     var renaming by remember { mutableStateOf<String?>(null) }
     fun save(new: List<Folder>) {
         folders = new
@@ -57,6 +76,40 @@ fun AppDrawer(apps: List<AppInfo>, onClose: () -> Unit) {
     val grouped = remember(folders) { folders.flatMap { it.apps }.toSet() }
     val loose = if (searching) visible else visible.filter { it.component.flattenToString() !in grouped }
     val launch: (AppInfo) -> Unit = { onClose(); Apps.open(context, it) }
+
+    BackHandler(enabled = selected.isNotEmpty()) { selected = emptyList() }
+
+    /** Chave do item da grade sob o dedo. */
+    fun itemAt(at: Offset): String? = grid.layoutInfo.visibleItemsInfo.firstOrNull {
+        at.x >= it.offset.x && at.x < it.offset.x + it.size.width &&
+            at.y >= it.offset.y && at.y < it.offset.y + it.size.height
+    }?.key as? String
+
+    fun drop(on: String) {
+        if (on.startsWith("pasta:")) {
+            save(Folders.addAll(folders, on.removePrefix("pasta:"), selected))
+        } else {
+            val name = Folders.freshName(folders)
+            save(Folders.addAll(folders, name, listOf(on) + selected))
+            renaming = name // já oferece o nome da pasta nova
+        }
+        selected = emptyList()
+    }
+    val dropOn by rememberUpdatedState(::drop)
+
+    // arrastando perto das bordas, a lista rola sozinha
+    val edge = with(LocalDensity.current) { 80.dp.toPx() }
+    LaunchedEffect(dragAt != null) {
+        while (dragAt != null) {
+            val y = dragAt?.y ?: break
+            val step = if (y < edge) -18f else if (y > areaHeight - edge) 18f else 0f
+            if (step != 0f) {
+                grid.scrollBy(step)
+                target = dragAt?.let { itemAt(it) }?.takeIf { it !in selected }
+            }
+            delay(16)
+        }
+    }
 
     // Arrastar para baixo (no topo, na busca ou com a lista já no começo) volta à tela inicial.
     val distance = with(LocalDensity.current) { 72.dp.toPx() }
@@ -110,22 +163,104 @@ fun AppDrawer(apps: List<AppInfo>, onClose: () -> Unit) {
             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)
         )
         }
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(84.dp),
-            contentPadding = PaddingValues(12.dp),
-            modifier = Modifier.fillMaxSize()
+        Box(
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .onSizeChanged { areaHeight = it.height }
+                // segurar seleciona; sem soltar, arrasta todos os selecionados
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        val moved = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                            while (true) {
+                                val change = awaitPointerEvent(PointerEventPass.Initial).changes
+                                    .firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed ||
+                                    (change.position - down.position).getDistance() > viewConfiguration.touchSlop
+                                ) break
+                            }
+                            true
+                        }
+                        if (moved != null) return@awaitEachGesture // toque ou rolagem
+                        val key = itemAt(down.position) ?: return@awaitEachGesture
+                        if (key.startsWith("pasta:")) {
+                            if (selected.isEmpty()) renaming = key.removePrefix("pasta:")
+                        } else if (key !in selected) selected = selected + key
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        try {
+                            while (true) {
+                                val change = awaitPointerEvent(PointerEventPass.Initial).changes
+                                    .firstOrNull { it.id == down.id } ?: break
+                                change.consume() // não vira toque nem rolagem
+                                if (!change.pressed) {
+                                    target?.let { dropOn(it) }
+                                    break
+                                }
+                                val far = (change.position - down.position).getDistance() > viewConfiguration.touchSlop
+                                if (!key.startsWith("pasta:") && (dragAt != null || far)) {
+                                    dragAt = change.position
+                                    target = itemAt(change.position)?.takeIf { it !in selected }
+                                }
+                            }
+                        } finally {
+                            dragAt = null
+                            target = null
+                        }
+                    }
+                }
         ) {
-            items(shownFolders, key = { "pasta:" + it.name }) { folder ->
-                FolderTile(
-                    folder.name,
-                    folder.apps.mapNotNull { byId[it] },
-                    onClick = { openFolder = folder.name },
-                    onLongClick = { renaming = folder.name }
-                )
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(84.dp),
+                state = grid,
+                contentPadding = PaddingValues(12.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                items(shownFolders, key = { "pasta:" + it.name }) { folder ->
+                    FolderTile(
+                        folder.name,
+                        folder.apps.mapNotNull { byId[it] },
+                        highlighted = target == "pasta:" + folder.name,
+                        onClick = { openFolder = folder.name }
+                    )
+                }
+                items(loose, key = { it.component.flattenToString() }) { app ->
+                    val id = app.component.flattenToString()
+                    AppTile(app, id in selected, target == id) {
+                        if (selected.isEmpty()) launch(app) else toggle(id)
+                    }
+                }
             }
-            items(loose, key = { it.component.flattenToString() }) { app ->
-                AppTile(app, onClick = { launch(app) }, onLongClick = { menuApp = app })
+            dragAt?.let { at ->
+                val half = with(LocalDensity.current) { 26.dp.roundToPx() }
+                Box(Modifier.offset { IntOffset(at.x.toInt() - half, at.y.toInt() - half * 2) }) {
+                    selected.mapNotNull { byId[it] }.takeLast(3).forEachIndexed { index, app ->
+                        Image(app.icon, null, Modifier.padding(start = (index * 8).dp).size(52.dp))
+                    }
+                    Badge(Modifier.align(Alignment.TopEnd)) { Text("${selected.size}") }
+                }
             }
+        }
+
+        if (selected.isNotEmpty()) {
+            SelectionBar(
+                count = selected.size,
+                folders = folders.map { it.name },
+                inFolder = selected.any { it in grouped },
+                onCreate = {
+                    val name = Folders.freshName(folders)
+                    save(Folders.addAll(folders, name, selected))
+                    selected = emptyList()
+                    renaming = name
+                },
+                onMove = { drop("pasta:$it") },
+                onRemove = {
+                    save(selected.fold(folders) { list, id -> Folders.remove(list, id) })
+                    selected = emptyList()
+                },
+                onInfo = byId[selected.singleOrNull()]?.let { app -> { selected = emptyList(); Apps.details(context, app) } },
+                onCancel = { selected = emptyList() }
+            )
         }
     }
 
@@ -137,40 +272,18 @@ fun AppDrawer(apps: List<AppInfo>, onClose: () -> Unit) {
             text = {
                 LazyVerticalGrid(GridCells.Adaptive(76.dp), Modifier.heightIn(max = 360.dp)) {
                     items(inside, key = { it.component.flattenToString() }) { app ->
-                        AppTile(app, onClick = { openFolder = null; launch(app) }, onLongClick = { menuApp = app })
+                        val id = app.component.flattenToString()
+                        AppTile(
+                            app, id in selected, false,
+                            // segurar seleciona e volta à gaveta, onde dá para mover
+                            onLongClick = { selected = (selected - id) + id; openFolder = null }
+                        ) {
+                            if (selected.isEmpty()) { openFolder = null; launch(app) } else toggle(id)
+                        }
                     }
                 }
             },
             confirmButton = { TextButton({ openFolder = null }) { Text("Fechar") } }
-        )
-    }
-
-    menuApp?.let { app ->
-        val id = app.component.flattenToString()
-        var name by remember(id) { mutableStateOf("") }
-        val current = folders.firstOrNull { id in it.apps }
-        val done = { menuApp = null }
-        AlertDialog(
-            onDismissRequest = done,
-            title = { Text(app.label) },
-            text = {
-                Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
-                    folders.filter { it.name != current?.name }.forEach { folder ->
-                        TextButton({ save(Folders.add(folders, folder.name, id)); done() }) {
-                            Text("Mover para ${folder.name}")
-                        }
-                    }
-                    if (current != null) {
-                        TextButton({ save(Folders.remove(folders, id)); done() }) { Text("Tirar de ${current.name}") }
-                    }
-                    OutlinedTextField(name, { name = it.take(30) }, label = { Text("Nova pasta") }, singleLine = true)
-                    TextButton({ save(Folders.add(folders, name, id)); done() }, enabled = name.isNotBlank()) {
-                        Text("Criar pasta")
-                    }
-                    TextButton({ done(); Apps.details(context, app) }) { Text("Informações do app") }
-                }
-            },
-            confirmButton = { TextButton(done) { Text("Fechar") } }
         )
     }
 
@@ -191,23 +304,85 @@ fun AppDrawer(apps: List<AppInfo>, onClose: () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun AppTile(app: AppInfo, onClick: () -> Unit, onLongClick: () -> Unit) {
-    Column(
-        Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick).padding(vertical = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Image(app.icon, contentDescription = null, modifier = Modifier.size(52.dp))
-        TileLabel(app.label)
+private fun SelectionBar(
+    count: Int,
+    folders: List<String>,
+    inFolder: Boolean,
+    onCreate: () -> Unit,
+    onMove: (String) -> Unit,
+    onRemove: () -> Unit,
+    onInfo: (() -> Unit)?,
+    onCancel: () -> Unit
+) {
+    var menu by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().background(Color(0xFF12141C)).padding(horizontal = 12.dp, vertical = 4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (count == 1) "1 selecionado" else "$count selecionados",
+                color = Color.White,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(onCancel) { Text("Cancelar") }
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState())) {
+            TextButton(onCreate) { Text("Criar pasta") }
+            if (folders.isNotEmpty()) {
+                Box {
+                    TextButton({ menu = true }) { Text("Mover para") }
+                    DropdownMenu(menu, { menu = false }) {
+                        folders.forEach { name ->
+                            DropdownMenuItem({ Text(name) }, onClick = { menu = false; onMove(name) })
+                        }
+                    }
+                }
+            }
+            if (inFolder) TextButton(onRemove) { Text("Tirar da pasta") }
+            if (onInfo != null) TextButton(onInfo) { Text("Informações") }
+        }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FolderTile(name: String, apps: List<AppInfo>, onClick: () -> Unit, onLongClick: () -> Unit) {
+private fun AppTile(
+    app: AppInfo,
+    selected: Boolean,
+    highlighted: Boolean,
+    onLongClick: (() -> Unit)? = null,
+    onClick: () -> Unit
+) {
     Column(
-        Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick).padding(vertical = 12.dp),
+        Modifier
+            .background(
+                if (highlighted) Color(0xFF3A3F55) else if (selected) Color(0xFF232741) else Color.Transparent,
+                RoundedCornerShape(16.dp)
+            )
+            // na grade, o gesto de segurar é tratado pela área toda
+            .then(
+                if (onLongClick == null) Modifier.clickable(onClick = onClick)
+                else Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            )
+            .fillMaxWidth()
+            .padding(vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box {
+            Image(app.icon, contentDescription = null, modifier = Modifier.size(52.dp))
+            if (selected) Badge(Modifier.align(Alignment.TopEnd)) { Text("✓") }
+        }
+        TileLabel(app.label)
+    }
+}
+
+@Composable
+private fun FolderTile(name: String, apps: List<AppInfo>, highlighted: Boolean, onClick: () -> Unit) {
+    Column(
+        Modifier
+            .background(if (highlighted) Color(0xFF3A3F55) else Color.Transparent, RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .fillMaxWidth()
+            .padding(vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Column(

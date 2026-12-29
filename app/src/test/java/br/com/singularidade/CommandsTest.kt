@@ -141,6 +141,10 @@ class CommandsTest {
         f = Folders.add(f, "Outros", "a")
         assertEquals(listOf(Folder("Redes", listOf("b", "a"))), Folders.rename(f, "Outros", "Redes"))
         assertEquals(listOf(Folder("Redes", listOf("b"))), Folders.remove(f, "a"))
+        assertEquals("Nova pasta", Folders.freshName(f))
+        val g = Folders.addAll(f, "Nova pasta", listOf("c", "d"))
+        assertEquals(Folder("Nova pasta", listOf("c", "d")), g.last())
+        assertEquals("Nova pasta 2", Folders.freshName(g))
     }
 
     @Test fun apps() {

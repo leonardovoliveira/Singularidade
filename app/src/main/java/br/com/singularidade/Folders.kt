@@ -16,6 +16,15 @@ object Folders {
         return result.filter { it.apps.isNotEmpty() }
     }
 
+    fun addAll(folders: List<Folder>, name: String, apps: Collection<String>) =
+        apps.fold(folders) { list, app -> add(list, name, app) }
+
+    /** "Nova pasta", "Nova pasta 2"... sem repetir um nome existente. */
+    fun freshName(folders: List<Folder>): String =
+        generateSequence(1) { it + 1 }
+            .map { if (it == 1) "Nova pasta" else "Nova pasta $it" }
+            .first { name -> folders.none { it.name.equals(name, ignoreCase = true) } }
+
     fun remove(folders: List<Folder>, app: String) =
         folders.map { it.copy(apps = it.apps - app) }.filter { it.apps.isNotEmpty() }
 
