@@ -10,7 +10,9 @@ import org.vosk.android.StorageService
 
 /** Escuta "Sexta-feira" no próprio aparelho (Vosk), sem enviar áudio para a internet. */
 class WakeWord(context: Context, private val onReady: () -> Unit, private val onWake: () -> Unit) {
-    private var model: Model? = null
+    /** Modelo de voz em português, compartilhado com a interrupção por voz. */
+    var model: Model? = null
+        private set
     private var recognizer: Recognizer? = null
     private var service: SpeechService? = null
 

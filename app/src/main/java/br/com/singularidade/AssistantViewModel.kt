@@ -36,6 +36,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         get() = currentMode
         private set(value) {
             currentMode = value
+            if (value != Mode.SPEAKING) bargeIn.stop()
             updateWake()
         }
     var level by mutableFloatStateOf(0f)
@@ -98,6 +99,29 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
 
     private val wakeWord: WakeWord = WakeWord(app, onReady = ::updateWake, onWake = ::wake)
 
+    private val bargeIn: BargeIn = BargeIn(onInterrupt = ::interrupt)
+
+    /** A pessoa falou por cima: cala a resposta e passa a ouvir. */
+    private fun interrupt() {
+        if (mode != Mode.SPEAKING) return
+        voice.hush()
+        session = settings.continuous
+        followUp = false
+        failures = 0
+        prepare() // também cancela uma ligação que estava para começar
+        startRecognition()
+    }
+
+    private fun listenForInterruption(text: String) {
+        val model = wakeWord.model ?: return
+        val context = getApplication<Application>()
+        if (!settings.bargeIn || !resumed ||
+            context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+        ) return
+        // em frases curtas ou antes de uma ação, só palavras como "espera" interrompem
+        bargeIn.start(model, text, keywordsOnly = afterSpeech != null || text.length < 40)
+    }
+
     /** A palavra de ativação só é ouvida com a launcher na tela e o assistente parado. */
     fun updateWake() {
         val allowed = getApplication<Application>().checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
@@ -140,13 +164,16 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         if (force) weatherJob?.cancel()
         else if (weatherJob?.isActive == true || (weather != null && now - weatherTime < 600_000)) return
         weatherJob = viewModelScope.launch {
-            val result = HomeAssistant.weather(settings)
-            if (result != null) {
-                weather = result
-                weatherTime = SystemClock.elapsedRealtime()
-            } else if (force || SystemClock.elapsedRealtime() - weatherTime > 3_600_000) {
-                weather = null
+            repeat(3) {
+                val result = HomeAssistant.weather(settings)
+                if (result != null) {
+                    weather = result
+                    weatherTime = SystemClock.elapsedRealtime()
+                    return@launch
+                }
+                delay(15_000) // a VPN ou a rede podem estar voltando
             }
+            if (SystemClock.elapsedRealtime() - weatherTime > 3_600_000) weather = null
         }
     }
 
@@ -494,10 +521,12 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         reply = text
         mode = Mode.SPEAKING
         voice.speak(text)
+        listenForInterruption(text)
     }
 
     override fun onCleared() {
         getApplication<Application>().unregisterReceiver(screenOff)
+        bargeIn.stop()
         wakeWord.release()
         media.stop()
         voice.release()

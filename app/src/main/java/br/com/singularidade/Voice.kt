@@ -31,8 +31,9 @@ class Voice(
     private var retried = false
     private var ready = false
     private var chosen: TtsVoice? = null
+    private var lastText = ""
 
-    // Só a voz do próprio aparelho: sem cota e sem depender de servidor.
+    // Vozes do Google: as online soam mais naturais; as do aparelho ficam de reserva.
     private val tts: TextToSpeech = TextToSpeech(context, { status ->
         if (status == TextToSpeech.SUCCESS) {
             ready = true
@@ -53,23 +54,41 @@ class Voice(
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String?) = Unit
             override fun onDone(id: String?) {
-                main.post { if (id == GREETING) onGreetingEnd() else onSpeechEnd() }
+                main.post { finished(id) }
             }
             @Deprecated("Deprecated in Java")
             override fun onError(id: String?) {
-                main.post { if (id == GREETING) onGreetingEnd() else onSpeechEnd() }
+                main.post { failed(id) }
             }
         })
     }
 
-    /** Vozes pt-BR instaladas; prefere as que funcionam sem internet. */
-    private fun voices(): List<TtsVoice> = runCatching {
-        val installed = tts.voices.orEmpty().filter {
-            it.locale.language == "pt" && it.locale.country == "BR" &&
-                TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features
+    /** Sem internet, a voz online falha: repete com uma voz do aparelho. */
+    private fun failed(id: String?) {
+        val local = voices().firstOrNull { !it.isNetworkConnectionRequired }
+        if (id != null && !id.endsWith(RETRY) && local != null && tts.voice?.isNetworkConnectionRequired == true) {
+            tts.voice = local
+            if (tts.speak(lastText, TextToSpeech.QUEUE_FLUSH, null, id + RETRY) == TextToSpeech.SUCCESS) return
         }
-        installed.filter { !it.isNetworkConnectionRequired }.ifEmpty { installed }
-            .sortedWith(compareByDescending<TtsVoice> { it.quality }.thenBy { it.name })
+        finished(id)
+    }
+
+    private fun finished(id: String?) {
+        if (id?.startsWith(GREETING) == true) onGreetingEnd() else onSpeechEnd()
+    }
+
+    /** Vozes pt-BR instaladas; as online (mais naturais) primeiro. */
+    private fun voices(): List<TtsVoice> = runCatching {
+        tts.voices.orEmpty()
+            .filter {
+                it.locale.language == "pt" && it.locale.country == "BR" &&
+                    TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features
+            }
+            .sortedWith(
+                compareByDescending<TtsVoice> { it.isNetworkConnectionRequired }
+                    .thenByDescending { it.quality }
+                    .thenBy { it.name }
+            )
     }.getOrDefault(emptyList())
 
     /** Passa para a próxima voz, salva e toca uma amostra. */
@@ -125,9 +144,17 @@ class Voice(
     fun speak(text: String) = say(text, "reply")
 
     private fun say(text: String, id: String) {
+        lastText = text
+        // volta para a voz escolhida, caso a anterior tenha usado a reserva
+        chosen?.let { if (ready && tts.voice?.name != it.name) tts.voice = it }
         if (!ready || tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS) {
-            main.post { if (id == GREETING) onGreetingEnd() else onSpeechEnd() }
+            main.post { finished(id) }
         }
+    }
+
+    /** Cala a resposta atual. */
+    fun hush() {
+        tts.stop()
     }
 
     fun release() {
@@ -177,5 +204,6 @@ class Voice(
 
     private companion object {
         const val GREETING = "greeting"
+        const val RETRY = "-local"
     }
 }

@@ -72,12 +72,16 @@ class Settings(context: Context) {
         set(v) = prefs.edit().putString("player", v).apply()
 
     var voice: String
-        get() = prefs.getString("voice", "") ?: ""
-        set(v) = prefs.edit().putString("voice", v).apply()
+        get() = prefs.getString("voz2", "") ?: ""
+        set(v) = prefs.edit().putString("voz2", v).apply()
 
     var useAi: Boolean
         get() = prefs.getBoolean("ai", true)
         set(v) = prefs.edit().putBoolean("ai", v).apply()
+
+    var bargeIn: Boolean
+        get() = prefs.getBoolean("bargeIn", true)
+        set(v) = prefs.edit().putBoolean("bargeIn", v).apply()
 
     var captions: Boolean
         get() = prefs.getBoolean("captions", false)

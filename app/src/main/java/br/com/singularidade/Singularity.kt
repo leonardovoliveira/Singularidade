@@ -14,7 +14,9 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ShaderBrush
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
 
 /** Esfera de plasma desenhada na GPU. */
 private const val PLASMA = """
@@ -44,7 +46,7 @@ float noise(float3 x) {
 float fbm(float3 p) {
     float value = 0.0;
     float amplitude = 0.5;
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 2; i++) {
         value += amplitude * noise(p);
         p = p * 2.03 + float3(1.7, 9.2, 3.1);
         amplitude *= 0.5;
@@ -82,15 +84,16 @@ float4 main(float2 fragCoord) {
         float3 n = float3(q, z);
         float a = time * 0.35;
         n.xz = float2(n.x * cos(a) - n.z * sin(a), n.x * sin(a) + n.z * cos(a));
-        float3 warp = float3(
-            fbm(n * 1.2 + float3(0.0, time * 0.45, 0.0)),
-            fbm(n * 1.2 + float3(5.2, 0.0, time * 0.35)),
-            fbm(n * 1.2 + float3(time * 0.4, 2.8, 0.0)));
+        // distorção com uma amostra de ruído por eixo: bem mais leve
+        float3 warp = 0.875 * float3(
+            noise(n * 1.3 + float3(0.0, time * 0.45, 0.0)),
+            noise(n * 1.3 + float3(5.2, 0.0, time * 0.35)),
+            noise(n * 1.3 + float3(time * 0.4, 2.8, 0.0)));
         // correntes de luz: três camadas de cores que se cruzam
         float3 plasma = float3(0.012, 0.014, 0.05);
         for (int k = 0; k < 3; k++) {
             float layer = float(k);
-            float f = fbm(n * (1.1 + layer * 0.25) + warp * (1.6 + energy * 1.8)
+            float f = 1.17 * fbm(n * (1.1 + layer * 0.25) + warp * (1.6 + energy * 1.8)
                 + float3(layer * 4.1, -time * 0.2, time * 0.25));
             float ridge = max(0.0, 1.0 - abs(f - 0.45) * 4.0);
             float3 tint = palette(layer * 0.22 + warp.x * 0.7 + time * 0.035);
@@ -128,17 +131,18 @@ fun Singularity(mode: Mode, level: Float, paused: Boolean, modifier: Modifier = 
         label = "energy"
     )
     val speed by rememberUpdatedState(if (mode == Mode.IDLE) 0.45f else 1.9f)
-    val idle by rememberUpdatedState(mode == Mode.IDLE)
+    // 24 fps parado e 45 fps em atividade, em vez dos 120 Hz da tela
+    val frame by rememberUpdatedState(if (mode == Mode.IDLE) 40_000_000L else 21_000_000L)
     var time by remember { mutableFloatStateOf(0f) }
 
-    // Integra a fase para mudar de velocidade sem saltos; parado, desenha a 30 fps.
+    // Integra a fase para mudar de velocidade sem saltos.
     // Escondida atrás da gaveta, não gasta GPU.
     LaunchedEffect(paused) {
         if (paused) return@LaunchedEffect
         var last = withFrameNanos { it }
         while (true) {
             withFrameNanos { now ->
-                if (!idle || now - last >= 30_000_000L) {
+                if (now - last >= frame) {
                     // limitado: números grandes perdem precisão na GPU e a esfera "quebra"
                     time = (time + (now - last) / 1_000_000_000f * speed) % 2_000f
                     last = now
@@ -150,11 +154,25 @@ fun Singularity(mode: Mode, level: Float, paused: Boolean, modifier: Modifier = 
     val shader = remember { RuntimeShader(PLASMA) }
     val brush = remember { ShaderBrush(shader) }
 
-    // desenha em uma camada própria, para a esfera não sair em blocos
-    Canvas(modifier.graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)) {
+    // Desenha com metade da resolução (um quarto dos pixels) e amplia: o plasma é suave.
+    Canvas(modifier.halfResolution()) {
         shader.setFloatUniform("size", size.width, size.height)
         shader.setFloatUniform("time", time)
         shader.setFloatUniform("energy", energy)
         drawRect(brush)
+    }
+}
+
+private fun Modifier.halfResolution() = layout { measurable, constraints ->
+    val width = constraints.maxWidth
+    val height = constraints.maxHeight
+    val small = measurable.measure(Constraints.fixed((width / 2).coerceAtLeast(1), (height / 2).coerceAtLeast(1)))
+    layout(width, height) {
+        small.placeWithLayer(0, 0) {
+            scaleX = width.toFloat() / small.width
+            scaleY = height.toFloat() / small.height
+            transformOrigin = TransformOrigin(0f, 0f)
+            compositingStrategy = CompositingStrategy.Offscreen
+        }
     }
 }

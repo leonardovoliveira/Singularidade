@@ -49,6 +49,24 @@ object Commands {
     private val question = Regex("^(quem|qual|quais|o que|como|onde|quando|por que|quanto|quantos|quantas|me diga|me fale|me conta|explique|sabe)\\b")
     private val elsewhere = Regex("\\b(alexa|tv|televisao|caixa de som)\\b|\\b(na|no|em) ($ROOMS)\\b")
 
+    private val stopWords = setOf("sexta", "parar", "pare", "chega", "espera", "cancela", "cancelar", "silencio")
+
+    /**
+     * Durante a resposta, [heard] é o que o microfone captou e [spoken] o que o app está dizendo.
+     * Palavras que não estão na resposta indicam que a pessoa começou a falar.
+     * Com [keywordsOnly], só as palavras de parada interrompem.
+     */
+    fun interrupts(heard: String, spoken: String, keywordsOnly: Boolean): Boolean {
+        fun words(s: String) = plain(s).split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
+        val said = words(spoken).toSet()
+        val all = words(heard).filter { it != "unk" }
+        val fresh = all.filter { it !in said }
+        if (fresh.any { it in stopWords }) return true
+        if (keywordsOnly) return false
+        val solid = fresh.filter { it.length >= 3 }
+        return solid.size >= 2 && fresh.size * 10 >= all.size * 6
+    }
+
     fun isHomeThing(text: String) = homeThing.containsMatchIn(plain(text))
 
     /** Só o que parece ser da casa (ou uma pergunta) sai do celular. */

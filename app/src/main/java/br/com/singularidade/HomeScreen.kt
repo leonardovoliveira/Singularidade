@@ -102,7 +102,7 @@ fun HomeScreen(vm: AssistantViewModel, onOrbTap: () -> Unit) {
                 clock()
                 if (large) {
                     Spacer(Modifier.height(12.dp))
-                    calendar(Modifier.widthIn(max = 440.dp).fillMaxWidth().heightIn(max = 180.dp))
+                    calendar(Modifier.widthIn(max = 440.dp).fillMaxWidth().heightIn(max = 240.dp))
                 }
                 orb(Modifier.weight(1f).fillMaxWidth())
                 Status(vm)
@@ -169,6 +169,7 @@ private fun Status(vm: AssistantViewModel) {
 private fun SettingsDialog(vm: AssistantViewModel, onClose: () -> Unit) {
     val settings = vm.settings
     var captions by remember { mutableStateOf(settings.captions) }
+    var bargeIn by remember { mutableStateOf(settings.bargeIn) }
     var ai by remember { mutableStateOf(settings.useAi) }
     var wake by remember { mutableStateOf(settings.wakeEnabled) }
     var url by remember { mutableStateOf(settings.url) }
@@ -178,7 +179,7 @@ private fun SettingsDialog(vm: AssistantViewModel, onClose: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("Configurações (0.9)") },
+        title = { Text("Configurações (1.0)") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(url, { url = it }, label = { Text("URL (http://192.168.x.x:8123)") }, singleLine = true)
@@ -212,6 +213,10 @@ private fun SettingsDialog(vm: AssistantViewModel, onClose: () -> Unit) {
                     Switch(ai, { ai = it })
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Interromper falando", Modifier.weight(1f))
+                    Switch(bargeIn, { bargeIn = it })
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Mostrar legendas", Modifier.weight(1f))
                     Switch(captions, { captions = it })
                 }
@@ -235,6 +240,7 @@ private fun SettingsDialog(vm: AssistantViewModel, onClose: () -> Unit) {
                 settings.wakeEnabled = wake
                 settings.useAi = ai
                 settings.captions = captions
+                settings.bargeIn = bargeIn
                 onClose()
             }) { Text("Salvar") }
         },

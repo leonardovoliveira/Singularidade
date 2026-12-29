@@ -113,6 +113,17 @@ class CommandsTest {
         assertEquals(false, Commands.isHomeThing("cloud code"))
     }
 
+    @Test fun interromperFalando() {
+        val reply = "Não encontrei esse contato na sua agenda, quer tentar outro nome?"
+        fun cut(heard: String, only: Boolean = false) = Commands.interrupts(heard, reply, only)
+        assertEquals(false, cut("não encontrei esse contato"))
+        assertEquals(false, cut("contato na sua agenda hum"))
+        assertEquals(true, cut("liga a lanterna"))
+        assertEquals(true, cut("espera"))
+        assertEquals(false, cut("liga a lanterna", only = true))
+        assertEquals(true, cut("sexta feira", only = true))
+    }
+
     @Test fun apps() {
         val apps = listOf("Câmera", "Google Maps", "YouTube", "YouTube Music")
         fun match(s: String) = Commands.matchApp(s, apps) { it }
