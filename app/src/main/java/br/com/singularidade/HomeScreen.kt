@@ -179,7 +179,7 @@ private fun SettingsDialog(vm: AssistantViewModel, onClose: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("Configurações (1.0)") },
+        title = { Text("Configurações (1.1)") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(url, { url = it }, label = { Text("URL (http://192.168.x.x:8123)") }, singleLine = true)

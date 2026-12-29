@@ -67,6 +67,21 @@ class Settings(context: Context) {
 
     fun learn(said: String, component: String) = prefs.edit().putString("apelido:$said", component).apply()
 
+    var folders: List<Folder>
+        get() = runCatching {
+            val list = JSONArray(prefs.getString("pastas", "[]"))
+            (0 until list.length()).map { i ->
+                val item = list.getJSONObject(i)
+                val apps = item.getJSONArray("apps")
+                Folder(item.getString("nome"), (0 until apps.length()).map { apps.getString(it) })
+            }
+        }.getOrDefault(emptyList())
+        set(v) {
+            val list = JSONArray()
+            v.forEach { list.put(JSONObject().put("nome", it.name).put("apps", JSONArray(it.apps))) }
+            prefs.edit().putString("pastas", list.toString()).apply()
+        }
+
     var musicPlayer: String
         get() = prefs.getString("player", "") ?: ""
         set(v) = prefs.edit().putString("player", v).apply()

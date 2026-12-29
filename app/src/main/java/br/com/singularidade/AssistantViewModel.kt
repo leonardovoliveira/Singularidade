@@ -70,6 +70,9 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
 
     val settings = Settings(app)
     private var request: Job? = null
+    /** Pedido sensível esperando o "confirmar"; vale por 30 segundos. */
+    private var pending: String? = null
+    private var pendingUntil = 0L
 
     private var resumed = false
     /** Escuta contínua: vale até bloquear a tela ou dizer "parar". */
@@ -189,6 +192,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun endSession() {
+        pending = null
         session = false
         afterSpeech = null
         choices = null
@@ -206,6 +210,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun silence() {
         failures = 0
+        if (pending != null) return cancelPending()
         if (mode != Mode.LISTENING && mode != Mode.THINKING) return
         if (!session) return answer("Não entendi.")
         mode = Mode.IDLE
@@ -213,6 +218,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun recognitionFailed(message: String) {
+        if (pending != null) return cancelPending()
         // desiste depois de três falhas seguidas, para não ficar em repetição
         if (session && ++failures < 3) {
             mode = Mode.IDLE
@@ -224,6 +230,8 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openSettings() {
+        pending = null
+        choices = null
         settingsOpen = true
         diagnosis = ""
         voice.stop()
@@ -252,6 +260,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun dismissChoices() {
+        if (pending != null) return cancelPending()
         choices = null
         resumeSession()
     }
@@ -272,6 +281,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun wake() {
+        pending = null
         followUp = false
         session = settings.continuous
         failures = 0
@@ -302,6 +312,10 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun pause() {
+        if (pending != null) {
+            pending = null
+            choices = null
+        }
         // ao abrir um app, deixa a frase terminar
         if (mode == Mode.SPEAKING) return
         choices = null
@@ -321,6 +335,13 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         heard = text
         failures = 0
         mode = Mode.THINKING
+        pending?.let { request ->
+            pending = null
+            choices = null
+            // só a primeira hipótese conta, e só a palavra "confirmar"
+            return if (Commands.confirms(alternatives.first()) && SystemClock.elapsedRealtime() < pendingUntil) send(request)
+            else answer("Cancelado.")
+        }
         val context = getApplication<Application>()
         when (val command = Commands.parse(text)) {
             is Command.OpenApp -> {
@@ -513,6 +534,34 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun askHome(text: String) {
+        if (Commands.needsConfirmation(text)) confirm(text) else send(text)
+    }
+
+    private fun confirm(text: String) {
+        pending = text
+        pendingUntil = SystemClock.elapsedRealtime() + 30_000
+        choices = Choices("Confirmar: \"$text\"?", listOf(
+            Choice("Confirmar") { pending = null; afterSpeech = null; voice.stop(); send(text) },
+            Choice("Cancelar") { voice.stop(); cancelPending() }
+        ))
+        afterSpeech = {
+            if (pending != null && resumed) {
+                mode = Mode.LISTENING
+                startRecognition()
+            }
+        }
+        answer("Atenção: você pediu: $text. Diga confirmar ou cancelar.")
+    }
+
+    private fun cancelPending() {
+        pending = null
+        choices = null
+        afterSpeech = null
+        answer("Cancelado.")
+    }
+
+    private fun send(text: String) {
+        mode = Mode.THINKING
         request = viewModelScope.launch { answer(HomeAssistant.ask(settings, text).text) }
     }
 

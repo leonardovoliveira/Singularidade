@@ -65,6 +65,8 @@ Com a integração **Google Gemini**, permita o controle do Home Assistant nas o
 Frases que o Assist local não entende são repassadas a ele (e enviadas ao Google).
 
 A fala usa as vozes online do Google (o texto da resposta é enviado a ele); sem internet, a do celular.
+Na gaveta, segure um app para colocá-lo em uma pasta; segure a pasta para renomear ou desfazer.
+Comandos para portão, porta, fechadura e alarme só são enviados depois de "confirmar".
 Para interromper uma resposta, fale por cima (ex.: "espera", "Sexta-feira") ou toque na esfera. Legendas ficam desligadas; ative nas configurações.
 
 ## Clima e segurança

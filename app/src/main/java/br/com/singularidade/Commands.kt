@@ -43,9 +43,9 @@ object Commands {
     private const val ROOMS = "sala|quarto|cozinha|banheiro|varanda|corredor|closet|studio|escritorio|garagem"
     private val homeThing = Regex(
         "\\b(luz|luzes|lampadas?|ventilador|tomadas?|interruptor|cortinas?|ar condicionado|televisao|tv|alexa|" +
-            "aspirador|portao|fechadura|sensor|temperatura|umidade|casa|mesa|servico|caixa de som|$ROOMS)\\b"
+            "aspirador|portao|portoes|portas?|fechaduras?|cadeado|alarme|sensor|temperatura|umidade|casa|mesa|servico|caixa de som|$ROOMS)\\b"
     )
-    private val homeVerb = Regex("^($ON|$OFF|abre|abrir|abra|fecha|fechar|feche|aumenta|aumentar|diminui|diminuir|abaixa)\\b")
+    private val homeVerb = Regex("^($ON|$OFF|abre|abrir|abra|fecha|fechar|feche|aumenta|aumentar|diminui|diminuir|abaixa|tranca|trancar|tranque|destranca|destrancar|destranque|desarma|desarmar|desarme)\\b")
     private val question = Regex("^(quem|qual|quais|o que|como|onde|quando|por que|quanto|quantos|quantas|me diga|me fale|me conta|explique|sabe)\\b")
     private val elsewhere = Regex("\\b(alexa|tv|televisao|caixa de som)\\b|\\b(na|no|em) ($ROOMS)\\b")
 
@@ -66,6 +66,24 @@ object Commands {
         val solid = fresh.filter { it.length >= 3 }
         return solid.size >= 2 && fresh.size * 10 >= all.size * 6
     }
+
+    private val entrance = Regex("\\b(portao|portoes|portas?|fechaduras?|cadeado|alarme)\\b|\\b(destranc|desarm)\\w*")
+    private val moves = Regex("\\b(abre|abrir|abra|fecha|fechar|feche|tranca|trancar|tranque|destranc\\w*|desarm\\w*)\\b")
+    private val status = Regex("^(qual|como esta|esta|ta|verifica|verifique|veja se|sabe se|o portao esta|a porta esta|o alarme esta)\\b")
+    private val yes = Regex("^(sim[, ]+)?(pode )?(confirmar|confirmo|confirma|confirmado)[.!]*$")
+
+    /** Ações em portões, portas, fechaduras e alarme pedem um "confirmar" antes. */
+    fun needsConfirmation(text: String): Boolean {
+        val said = plain(text)
+        val opens = moves.containsMatchIn(said)
+        if (opens && Regex("\\bgaragem\\b").containsMatchIn(said)) return true
+        if (!entrance.containsMatchIn(said)) return false
+        if (opens) return true
+        // "acende a luz do portão" e "o portão está aberto" não mexem no portão
+        return !Regex("\\b(luz|luzes|lampadas?)\\b").containsMatchIn(said) && !status.containsMatchIn(said)
+    }
+
+    fun confirms(text: String) = yes.matches(plain(text))
 
     fun isHomeThing(text: String) = homeThing.containsMatchIn(plain(text))
 

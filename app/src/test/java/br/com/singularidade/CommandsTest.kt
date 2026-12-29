@@ -124,6 +124,25 @@ class CommandsTest {
         assertEquals(true, cut("sexta feira", only = true))
     }
 
+    @Test fun confirmacao() {
+        listOf("abrir o portão", "abre a garagem", "portão", "destranca a fechadura", "desliga o alarme", "fecha a porta da sala")
+            .forEach { assertEquals(it, true, Commands.needsConfirmation(it)) }
+        listOf("acende a luz da garagem", "liga a luz do portão", "o portão está aberto", "liga o ventilador")
+            .forEach { assertEquals(it, false, Commands.needsConfirmation(it)) }
+        assertEquals(true, Commands.confirms("Confirmar"))
+        assertEquals(false, Commands.confirms("sim"))
+        assertEquals(false, Commands.confirms("não confirmar"))
+    }
+
+    @Test fun pastas() {
+        var f = Folders.add(emptyList(), "Redes", "a")
+        f = Folders.add(f, "redes", "b")
+        assertEquals(listOf(Folder("Redes", listOf("a", "b"))), f)
+        f = Folders.add(f, "Outros", "a")
+        assertEquals(listOf(Folder("Redes", listOf("b", "a"))), Folders.rename(f, "Outros", "Redes"))
+        assertEquals(listOf(Folder("Redes", listOf("b"))), Folders.remove(f, "a"))
+    }
+
     @Test fun apps() {
         val apps = listOf("Câmera", "Google Maps", "YouTube", "YouTube Music")
         fun match(s: String) = Commands.matchApp(s, apps) { it }
