@@ -58,7 +58,7 @@ Para a casa: "ligar a luz da sala", "toca música na Alexa".
 - Mini player e música automática: nas configurações, toque em **Ativar player e música automática**.
   Se o botão do Android estiver bloqueado, abra as informações do app > menu ⋮ >
   "Permitir configurações restritas" e tente de novo. O app não lê suas notificações.
-- Agenda: aparece só em tela grande; toque nela para permitir o acesso ao calendário.
+- Agenda: aparece na 2ª tela (deslizando para a esquerda) ou ao lado da esfera em tela grande/paisagem; toque nela para permitir o acesso ao calendário.
 
 ## IA (opcional, via Home Assistant)
 Com a integração **Google Gemini**, permita o controle do Home Assistant nas opções do agente.

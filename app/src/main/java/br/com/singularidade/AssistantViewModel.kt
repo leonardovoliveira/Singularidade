@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
@@ -50,6 +51,13 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     var apps by mutableStateOf<List<AppInfo>>(emptyList())
         private set
     var drawerOpen by mutableStateOf(false)
+    var homePageReset by mutableIntStateOf(0)
+        private set
+
+    fun returnHome() {
+        drawerOpen = false
+        homePageReset++
+    }
     var weather by mutableStateOf<Weather?>(null)
         private set
     private var weatherTime = 0L

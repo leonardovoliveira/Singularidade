@@ -58,7 +58,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        vm.drawerOpen = false
+        vm.returnHome()
     }
 
     override fun onResume() {

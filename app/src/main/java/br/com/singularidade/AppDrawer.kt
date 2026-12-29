@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.IntOffset
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
@@ -25,12 +26,17 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Velocity
@@ -57,6 +63,8 @@ fun AppDrawer(apps: List<AppInfo>, onClose: () -> Unit) {
     var dragAt by remember { mutableStateOf<Offset?>(null) }
     var target by remember { mutableStateOf<String?>(null) }
     var areaHeight by remember { mutableIntStateOf(0) }
+    var dragBoxCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val itemBounds = remember { mutableStateMapOf<String, Rect>() }
     val grid = rememberLazyGridState()
     val haptic = LocalHapticFeedback.current
     fun toggle(id: String) {
@@ -79,11 +87,16 @@ fun AppDrawer(apps: List<AppInfo>, onClose: () -> Unit) {
 
     BackHandler(enabled = selected.isNotEmpty()) { selected = emptyList() }
 
-    /** Chave do item da grade sob o dedo. */
-    fun itemAt(at: Offset): String? = grid.layoutInfo.visibleItemsInfo.firstOrNull {
-        at.x >= it.offset.x && at.x < it.offset.x + it.size.width &&
-            at.y >= it.offset.y && at.y < it.offset.y + it.size.height
-    }?.key as? String
+    /** Chave do item da grade sob o dedo, usando os limites reais desenhados na tela. */
+    fun itemAt(localPos: Offset): String? {
+        val coords = dragBoxCoords?.takeIf { it.isAttached } ?: return null
+        val size = coords.size
+        if (localPos.x < 0f || localPos.x > size.width || localPos.y < 0f || localPos.y > size.height) {
+            return null
+        }
+        val rootPos = coords.localToRoot(localPos)
+        return itemBounds.entries.firstOrNull { (_, rect) -> rect.contains(rootPos) }?.key
+    }
 
     fun drop(on: String) {
         if (on.startsWith("pasta:")) {
@@ -102,11 +115,14 @@ fun AppDrawer(apps: List<AppInfo>, onClose: () -> Unit) {
     LaunchedEffect(dragAt != null) {
         while (dragAt != null) {
             val y = dragAt?.y ?: break
-            val step = if (y < edge) -18f else if (y > areaHeight - edge) 18f else 0f
+            val step = if (areaHeight <= 0) 0f
+            else if (y < edge) -18f
+            else if (y > areaHeight - edge) 18f
+            else 0f
             if (step != 0f) {
                 grid.scrollBy(step)
-                target = dragAt?.let { itemAt(it) }?.takeIf { it !in selected }
             }
+            target = dragAt?.let { itemAt(it) }?.takeIf { it !in selected }
             delay(16)
         }
     }
@@ -167,11 +183,45 @@ fun AppDrawer(apps: List<AppInfo>, onClose: () -> Unit) {
             Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                .clipToBounds()
                 .onSizeChanged { areaHeight = it.height }
-                // segurar seleciona; sem soltar, arrasta todos os selecionados
+                .onGloballyPositioned { dragBoxCoords = it }
+                // segurar seleciona e arrasta; app já selecionado arrasta direto sem precisar segurar de novo
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        val downKey = itemAt(down.position)
+                        if (downKey != null && !downKey.startsWith("pasta:") && downKey in selected) {
+                            var dragging = false
+                            try {
+                                while (true) {
+                                    val change = awaitPointerEvent(PointerEventPass.Initial).changes
+                                        .firstOrNull { it.id == down.id } ?: break
+                                    if (!change.pressed) {
+                                        if (dragging) {
+                                            change.consume()
+                                            itemAt(change.position)?.takeIf { it !in selected }?.let { dropOn(it) }
+                                        }
+                                        break
+                                    }
+                                    val far = (change.position - down.position).getDistance() > viewConfiguration.touchSlop
+                                    if (!dragging && far) {
+                                        dragging = true
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    }
+                                    if (dragging) {
+                                        change.consume()
+                                        dragAt = change.position
+                                        target = itemAt(change.position)?.takeIf { it !in selected }
+                                    }
+                                }
+                            } finally {
+                                dragAt = null
+                                target = null
+                            }
+                            return@awaitEachGesture
+                        }
+
                         val moved = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
                             while (true) {
                                 val change = awaitPointerEvent(PointerEventPass.Initial).changes
@@ -194,7 +244,9 @@ fun AppDrawer(apps: List<AppInfo>, onClose: () -> Unit) {
                                     .firstOrNull { it.id == down.id } ?: break
                                 change.consume() // não vira toque nem rolagem
                                 if (!change.pressed) {
-                                    target?.let { dropOn(it) }
+                                    if (dragAt != null) {
+                                        itemAt(change.position)?.takeIf { it !in selected }?.let { dropOn(it) }
+                                    }
                                     break
                                 }
                                 val far = (change.position - down.position).getDistance() > viewConfiguration.touchSlop
@@ -217,16 +269,29 @@ fun AppDrawer(apps: List<AppInfo>, onClose: () -> Unit) {
                 modifier = Modifier.fillMaxSize()
             ) {
                 items(shownFolders, key = { "pasta:" + it.name }) { folder ->
+                    val folderKey = "pasta:" + folder.name
+                    DisposableEffect(folderKey) {
+                        onDispose { itemBounds.remove(folderKey) }
+                    }
                     FolderTile(
                         folder.name,
                         folder.apps.mapNotNull { byId[it] },
-                        highlighted = target == "pasta:" + folder.name,
+                        highlighted = target == folderKey,
+                        modifier = Modifier.onGloballyPositioned { itemBounds[folderKey] = it.boundsInRoot() },
                         onClick = { openFolder = folder.name }
                     )
                 }
                 items(loose, key = { it.component.flattenToString() }) { app ->
                     val id = app.component.flattenToString()
-                    AppTile(app, id in selected, target == id) {
+                    DisposableEffect(id) {
+                        onDispose { itemBounds.remove(id) }
+                    }
+                    AppTile(
+                        app,
+                        selected = id in selected,
+                        highlighted = target == id,
+                        modifier = Modifier.onGloballyPositioned { itemBounds[id] = it.boundsInRoot() }
+                    ) {
                         if (selected.isEmpty()) launch(app) else toggle(id)
                     }
                 }
@@ -245,7 +310,7 @@ fun AppDrawer(apps: List<AppInfo>, onClose: () -> Unit) {
         if (selected.isNotEmpty()) {
             SelectionBar(
                 count = selected.size,
-                folders = folders.map { it.name },
+                folders = folders.map { it.name }.sortedBy { Commands.plain(it) },
                 inFolder = selected.any { it in grouped },
                 onCreate = {
                     val name = Folders.freshName(folders)
@@ -349,14 +414,24 @@ private fun AppTile(
     app: AppInfo,
     selected: Boolean,
     highlighted: Boolean,
+    modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
+    val shape = RoundedCornerShape(16.dp)
     Column(
-        Modifier
+        modifier
             .background(
-                if (highlighted) Color(0xFF3A3F55) else if (selected) Color(0xFF232741) else Color.Transparent,
-                RoundedCornerShape(16.dp)
+                when {
+                    highlighted -> Color(0xFF283454)
+                    selected -> Color(0xFF232741)
+                    else -> Color.Transparent
+                },
+                shape
+            )
+            .then(
+                if (highlighted) Modifier.border(1.5.dp, Color(0xFF00E5FF), shape)
+                else Modifier
             )
             // na grade, o gesto de segurar é tratado pela área toda
             .then(
@@ -376,10 +451,21 @@ private fun AppTile(
 }
 
 @Composable
-private fun FolderTile(name: String, apps: List<AppInfo>, highlighted: Boolean, onClick: () -> Unit) {
+private fun FolderTile(
+    name: String,
+    apps: List<AppInfo>,
+    highlighted: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(16.dp)
     Column(
-        Modifier
-            .background(if (highlighted) Color(0xFF3A3F55) else Color.Transparent, RoundedCornerShape(16.dp))
+        modifier
+            .background(if (highlighted) Color(0xFF283454) else Color.Transparent, shape)
+            .then(
+                if (highlighted) Modifier.border(1.5.dp, Color(0xFF00E5FF), shape)
+                else Modifier
+            )
             .clickable(onClick = onClick)
             .fillMaxWidth()
             .padding(vertical = 12.dp),

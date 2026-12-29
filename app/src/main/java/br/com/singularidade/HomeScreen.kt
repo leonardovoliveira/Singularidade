@@ -1,22 +1,30 @@
 package br.com.singularidade
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -24,12 +32,21 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(vm: AssistantViewModel, onOrbTap: () -> Unit) {
     var showSettings by remember { mutableStateOf(false) }
     val threshold = with(LocalDensity.current) { 80.dp.toPx() }
+    val pagerState = rememberPagerState(pageCount = { 2 })
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(vm.homePageReset) {
+        if (vm.homePageReset > 0 && pagerState.currentPage != 0) {
+            pagerState.scrollToPage(0)
+        }
+    }
 
     BoxWithConstraints(
         Modifier
@@ -44,11 +61,15 @@ fun HomeScreen(vm: AssistantViewModel, onOrbTap: () -> Unit) {
             }
             .safeDrawingPadding()
     ) {
-        // tela interna do Fold ou tablet: há espaço para a agenda
+        // tela interna do Fold ou tablet em paisagem: mantém lado a lado
         val large = maxWidth >= 520.dp && maxHeight >= 500.dp
         val sideBySide = large && maxWidth > maxHeight
         // calculado aqui: dentro de Row/Column o maxWidth da tela não é acessível
         val panelWidth = minOf(maxWidth * 0.46f, 400.dp)
+
+        BackHandler(enabled = !sideBySide && !vm.drawerOpen && pagerState.currentPage != 0) {
+            scope.launch { pagerState.animateScrollToPage(0) }
+        }
 
         val orb: @Composable (Modifier) -> Unit = { area ->
             BoxWithConstraints(area, contentAlignment = Alignment.Center) {
@@ -99,16 +120,54 @@ fun HomeScreen(vm: AssistantViewModel, onOrbTap: () -> Unit) {
                     }
                 }
             } else {
-                clock()
-                if (large) {
-                    Spacer(Modifier.height(12.dp))
-                    calendar(Modifier.widthIn(max = 440.dp).fillMaxWidth().heightIn(max = 240.dp))
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.weight(1f).fillMaxWidth()
+                ) { page ->
+                    if (page == 0) {
+                        // Tela principal: apenas a esfera de plasma
+                        Column(
+                            Modifier.fillMaxSize(),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            orb(Modifier.weight(1f).fillMaxWidth())
+                            Status(vm)
+                        }
+                    } else {
+                        // 2ª tela: relógio, player e calendário
+                        Column(
+                            Modifier.fillMaxSize().padding(horizontal = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Spacer(Modifier.height(4.dp))
+                            clock()
+                            player()
+                            calendar(Modifier.widthIn(max = 440.dp).fillMaxWidth().weight(1f, fill = false))
+                        }
+                    }
                 }
-                orb(Modifier.weight(1f).fillMaxWidth())
-                Status(vm)
-                player()
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    repeat(2) { page ->
+                        val active = pagerState.currentPage == page
+                        Box(
+                            Modifier
+                                .size(width = if (active) 18.dp else 6.dp, height = 6.dp)
+                                .clip(CircleShape)
+                                .background(if (active) Color(0xFF00E5FF) else Color(0xFF3A4058))
+                                .semantics {
+                                    contentDescription = if (page == 0) "Tela principal" else "Tela de widgets"
+                                }
+                                .clickable { scope.launch { pagerState.animateScrollToPage(page) } }
+                        )
+                    }
+                }
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
             Box(Modifier.size(width = 40.dp, height = 3.dp).background(Color.DarkGray))
         }
     }
